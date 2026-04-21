@@ -1,0 +1,634 @@
+# Requirements: py-org-cowork
+
+**Version:** 0.1  
+**Date:** 2026-04-20  
+**Author:** Daniel Birket  
+**Status:** Draft
+
+## 1. Purpose
+
+`py-org-cowork` is a Python module that allows Claude (running inside
+Claude Cowork) to search, read, and surgically edit Emacs org-mode
+files. It is not a general-purpose org-mode parser. Its scope is
+limited to the structured elements adjacent to headings: TODO keywords,
+priority, tags, the planning line, and PROPERTIES drawers. Body text
+between headings is left to the caller.
+
+The guiding constraint: **org files must remain byte-for-byte identical
+except for the specific lines changed.** No round-trip re-serialization.
+No reformatting. Emacs must be able to open the file after any edit and
+see no unexpected changes.
+
+## 2. Scope
+
+### In scope
+
+- Reading and listing heading metadata (TODO, priority, tags, title,
+  CUSTOM_ID, planning line, properties)
+- Adding CUSTOM_ID properties to headings that lack them
+- Updating heading metadata via targeted line rewrites
+- Appending log notes with correct org-mode timestamp formatting
+- Adding new headings with metadata
+- Reading file-level keyword declarations (`#+TODO:`, `#+TAGS:`)
+
+### Out of scope
+
+- Editing body text (prose paragraphs, lists, tables, code blocks)
+- Creating or deleting files
+- Org agenda, clocking, column views, or export
+- Full org-mode parsing or AST construction
+- Any org feature not on a heading line or in the immediately
+  following planning line or PROPERTIES drawer
+
+## 3. Definitions
+
+**Heading line** — An unindented line beginning with one or more
+asterisks followed by a space, per org-mode syntax:
+
+```
+STARS KEYWORD PRIORITY TITLE TAGS
+```
+
+where:
+- `STARS` — one or more `*` characters followed by a space; count is
+  heading level
+- `KEYWORD` (optional) — a TODO state word (e.g., `TODO`, `DONE`)
+- `PRIORITY` (optional) — `[#A]`, `[#B]`, or `[#C]` (or any
+  single uppercase letter)
+- `TITLE` — the heading text (ITEM)
+- `TAGS` (optional) — colon-delimited tag list, e.g., `:tag1:tag2:`
+
+**Planning line** — The single line immediately after the heading line
+(no blank line between), in one of the following four formats:
+
+| Format | Example | Meaning |
+|--------|---------|---------|
+| `<timestamp>` | `<2026-04-20 Mon>` | Bare timestamp: the date-time of the item |
+| `SCHEDULED: <timestamp>` | `SCHEDULED: <2026-05-01 Fri>` | When work on the item should begin |
+| `DEADLINE: <timestamp>` | `DEADLINE: <2026-06-01 Mon>` | When the item is due |
+| `CLOSED: [timestamp]` | `CLOSED: [2026-04-20 Mon 14:30]` | When the item was marked done |
+
+A planning line is absent when none of these applies. Each heading has
+at most one planning line. The module stores and returns the planning
+line as a raw string.
+
+**PROPERTIES drawer** — Immediately after the heading line and optional
+planning line (no blank line between):
+
+```
+:PROPERTIES:
+:KEY: VALUE
+:END:
+```
+
+**CUSTOM_ID** — A node property stored in the PROPERTIES drawer that
+serves as the stable, unique (within-file) identifier for a heading.
+Format: a slug string, e.g., `fix-the-fence-covenant-language`, or a
+counter-based string, e.g., `ISSUE-42`.
+
+**Active timestamp** — `<YYYY-MM-DD DayName>` or with time
+`<YYYY-MM-DD DayName HH:MM>`. Used for bare timestamps, SCHEDULED, and
+DEADLINE.
+
+**Inactive timestamp** — `[YYYY-MM-DD DayName]` or with time. Used
+for CLOSED and log notes.
+
+**Line hint** — A line number returned by `list_headings` or
+`get_heading`. It is a performance hint only. It is valid until the
+next write to the file and must not be treated as a stable key.
+
+## 4. Identity and CUSTOM_ID Assignment
+
+### 4.1. CUSTOM_ID is the stable key
+
+Every operation that targets a specific heading does so by CUSTOM_ID.
+Line numbers are hints, not keys.
+
+### 4.2. Eager assignment in list_headings
+
+`list_headings` assigns CUSTOM_IDs to all headings in the file that
+are missing one, before returning results. After `list_headings`
+completes, every heading in the file has a CUSTOM_ID.
+
+### 4.3. Default slug generator
+
+The default CUSTOM_ID generator produces a slug from the heading title
+using the following algorithm (Pandoc-compatible):
+
+1. Convert to lowercase.
+2. Replace spaces with hyphens.
+3. Strip characters that are not alphanumeric or hyphens.
+4. Collapse consecutive hyphens to one.
+5. Strip leading and trailing hyphens.
+6. Truncate to 40 characters at a hyphen boundary when possible.
+7. On collision within the same file, append `-2`, `-3`, etc.
+
+### 4.4. Custom ID generator parameter
+
+`list_headings` and `add_heading` accept an optional `id_generator`
+callable with the signature:
+
+```python
+id_generator(title: str, existing_ids: set[str]) -> str
+```
+
+This allows callers to use counter-based schemes (e.g., `ISSUE-{n}`)
+rather than slugs. The default is the slug generator described above.
+
+### 4.5. CUSTOM_ID written to file once
+
+Once a CUSTOM_ID is written to a heading's PROPERTIES drawer, it is
+never changed by this module, even if the heading title changes. The
+ID is stable for the life of the heading.
+
+### 4.6. Existing CUSTOM_IDs preserved
+
+If a heading already has a CUSTOM_ID (e.g., `ISSUE-42` set by a
+prior tool), the module uses it as-is and does not regenerate it.
+
+## 5. Function Specifications
+
+### 5.1. list_headings
+
+```python
+def list_headings(
+    file: str,
+    todo: str | None = None,
+    tag: str | None = None,
+    priority: str | None = None,
+    id_generator: callable | None = None,
+) -> list[dict]
+```
+
+**Effect:** Reads the file. Assigns CUSTOM_IDs to any headings missing
+them (writing to the file). Returns a list of heading records matching
+all supplied filters (filters are ANDed).
+
+**Returns:** A list of dicts, one per matching heading, with keys:
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `id` | str | CUSTOM_ID |
+| `title` | str | Heading text (ITEM), no stars/keyword/priority/tags |
+| `level` | int | Heading level (number of asterisks) |
+| `todo` | str \| None | TODO keyword, or None |
+| `priority` | str \| None | Priority letter (`A`, `B`, `C`), or None |
+| `tags` | list[str] | Tags, may be empty list |
+| `planning` | str \| None | Raw planning line string, or None if absent |
+| `properties` | dict[str,str] | All PROPERTIES drawer entries except CUSTOM_ID |
+| `line` | int | 1-based line number of the heading line |
+| `end_line` | int | 1-based line number of the next heading at any level, or end-of-file + 1 |
+
+**Filters:**
+- `todo` — if supplied, return only headings with this exact TODO
+  keyword. Pass `""` to return headings with no TODO keyword.
+- `tag` — if supplied, return only headings that include this tag.
+- `priority` — if supplied, return only headings with this priority
+  letter (e.g., `"A"`).
+
+**Error:** Raises `FileNotFoundError` if the file does not exist.
+Raises `OrgParseError` if a heading's PROPERTIES drawer is malformed
+in a way that prevents safe editing.
+
+---
+
+### 5.2. get_heading
+
+```python
+def get_heading(
+    file: str,
+    id: str,
+    line_hint: int | None = None,
+    body_limit: int | None = 300,
+) -> dict | None
+```
+
+**Effect:** Returns the full metadata record for the heading with the
+given CUSTOM_ID, or `None` if not found. Does not modify the file.
+
+**Behavior:** If `line_hint` is provided, checks that line first and
+verifies the CUSTOM_ID matches. Falls back to a full file scan if the
+hint is wrong (heading has moved).
+
+**`body_limit`** controls how much body text is returned:
+
+| Value | Behavior |
+|-------|----------|
+| `300` (default) | First 300 characters of body text |
+| `0` | `body` key is `""` — no body text returned |
+| `None` | Full body text, no limit |
+
+Truncation is on a character boundary; no attempt is made to break at
+a word or line boundary.
+
+**Returns:** Same dict structure as each element of `list_headings`
+return value, plus:
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `body` | str | Body text from end of PROPERTIES drawer (or planning line, or heading line) to `end_line`, exclusive. Subject to `body_limit`. May be empty. |
+
+**Error:** Raises `FileNotFoundError` if the file does not exist.
+
+---
+
+### 5.3. update_heading
+
+```python
+def update_heading(
+    file: str,
+    id: str,
+    changes: dict,
+    line_hint: int | None = None,
+) -> dict
+```
+
+**Effect:** Applies the requested changes to the heading identified by
+`id`. Makes only the minimum necessary line edits. Returns the updated
+heading record (same structure as `get_heading` return value, without
+`body`).
+
+**`changes` keys** (all optional):
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `todo` | str \| None | Set TODO keyword. `None` removes it. |
+| `priority` | str \| None | Set priority letter. `None` removes it. |
+| `title` | str | Replace heading title text. |
+| `tags_add` | list[str] | Tags to add (merged with existing). |
+| `tags_remove` | list[str] | Tags to remove. |
+| `planning` | str \| None | Replace the entire planning line with this raw string. `None` removes it. See note on auto-CLOSED below. |
+| `properties_set` | dict[str,str] | Properties to add or update in PROPERTIES drawer. |
+| `properties_remove` | list[str] | Property keys to remove from PROPERTIES drawer. |
+| `note` | str | Text of a log note to append. |
+
+**Automatic CLOSED behavior:**
+
+When `todo` is set to a done-state keyword (one appearing after `|`
+in the file's `#+TODO:` declaration, defaulting to `DONE`):
+
+- If the current planning line already contains `CLOSED:`, it is left
+  unchanged.
+- Otherwise, the planning line is replaced with
+  `CLOSED: [current-datetime]`. If a prior planning line existed with
+  a different format (bare timestamp, SCHEDULED, or DEADLINE), that
+  line is overwritten.
+
+When `todo` is changed away from a done-state keyword and the planning
+line is `CLOSED: [...]`, the planning line is removed. If `planning`
+is also provided in `changes`, it takes precedence over the auto-remove
+behavior.
+
+If both `todo` (→ done) and `planning` are in `changes`, the module
+writes the caller-supplied `planning` string and then ensures
+`CLOSED:` is present in it, appending it if missing.
+
+**`note` behavior:**
+Appends a log note in org-mode format immediately after the heading's
+PROPERTIES drawer (or planning line, or heading line if neither
+exists), before any existing body text:
+
+```org
+- Note taken on [YYYY-MM-DD DayName HH:MM] \\
+  <note text>
+```
+
+Multi-line notes: each continuation line is indented two spaces.
+
+**Line editing rules:**
+- The heading line is rewritten only when `todo`, `priority`, `title`,
+  `tags_add`, or `tags_remove` changes.
+- The planning line is rewritten only when `planning` is in `changes`
+  or automatic CLOSED behavior modifies it.
+- The PROPERTIES drawer is edited in place, adding/removing/updating
+  individual `:KEY: VALUE` lines only.
+- No other lines are touched.
+
+**Error:** Raises `HeadingNotFoundError` if no heading with `id`
+exists. Raises `FileNotFoundError` if the file does not exist.
+
+---
+
+### 5.4. add_heading
+
+```python
+def add_heading(
+    file: str,
+    data: dict,
+    parent_id: str | None = None,
+    id_generator: callable | None = None,
+) -> dict
+```
+
+**Effect:** Appends a new heading to the file. If `parent_id` is
+given, the new heading is inserted at the end of that parent heading's
+section (before the next heading at the same or higher level as the
+parent). If `parent_id` is `None`, the new heading is appended at the
+end of the file.
+
+**`data` keys:**
+
+| Key | Type | Required | Description |
+|-----|------|----------|-------------|
+| `title` | str | Yes | Heading title text |
+| `level` | int | No | Heading level. Defaults to parent's level + 1, or 1 if no parent. |
+| `todo` | str | No | Initial TODO keyword |
+| `priority` | str | No | Priority letter |
+| `tags` | list[str] | No | Initial tags |
+| `planning` | str | No | Initial planning line raw string |
+| `properties` | dict[str,str] | No | Additional properties (CUSTOM_ID is excluded; it is assigned by the module) |
+| `body` | str | No | Initial body text appended after the PROPERTIES drawer |
+
+**Behavior:** Generates and assigns a CUSTOM_ID via `id_generator`
+(default: slug). Writes the heading, optional planning line,
+PROPERTIES drawer, and optional body. Returns the new heading's
+metadata record (same structure as `get_heading`, without `body`).
+
+**Error:** Raises `HeadingNotFoundError` if `parent_id` is supplied
+but not found. Raises `FileNotFoundError` if the file does not exist.
+
+---
+
+### 5.5. list_tags
+
+```python
+def list_tags(file: str) -> list[str]
+```
+
+**Effect:** Returns the sorted list of tags used in the file. Sources,
+in priority order:
+
+1. Tags declared in a `#+TAGS:` file-level keyword line.
+2. Tags actually present on heading lines (union of all headings).
+
+Does not modify the file.
+
+---
+
+### 5.6. list_todos
+
+```python
+def list_todos(file: str) -> dict
+```
+
+**Effect:** Returns the TODO state configuration for the file.
+
+**Returns:**
+
+```python
+{
+    "active": ["TODO", "WAIT", "HOLD"],   # states before |
+    "done":   ["DEAD", "DONE"],           # states after |
+}
+```
+
+Sources, in priority order:
+
+1. `#+TODO:` file-level keyword line (e.g., `#+TODO: TODO WAIT HOLD | DEAD DONE`).
+2. TODO keywords actually present on heading lines (all placed in
+   `"active"` since done-state cannot be inferred without declaration).
+
+Default when no source is available: `{"active": ["TODO"], "done": ["DONE"]}`.
+
+Does not modify the file.
+
+---
+
+### 5.7. make_planning
+
+```python
+def make_planning(
+    keyword: str,
+    date: str,
+    time: str | None = None,
+    end_date: str | None = None,
+    end_time: str | None = None,
+    active: bool = True,
+) -> str
+```
+
+**Effect:** Assembles and returns one valid org-mode planning component
+string. Pure function — no file I/O.
+
+**Parameters:**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `keyword` | str | `""`, `"SCHEDULED:"`, `"DEADLINE:"`, or `"CLOSED:"` |
+| `date` | str | `"YYYY-MM-DD"`. Day name is computed automatically. |
+| `time` | str \| None | `"HH:MM"`, optional. |
+| `end_date` | str \| None | `"YYYY-MM-DD"` for a multi-day range. Produces `<date>--<end_date>` format. |
+| `end_time` | str \| None | `"HH:MM"` for a same-day time range. Produces `<date time-end_time>` format. Ignored when `end_date` is provided. |
+| `active` | bool | Bracket type when `keyword=""`: `True` → `< >`, `False` → `[ ]`. Ignored for named keywords (bracket type is forced). |
+
+**Bracket type forced by keyword:**
+
+| keyword | Brackets |
+|---------|----------|
+| `"SCHEDULED:"` | Active `< >` |
+| `"DEADLINE:"` | Active `< >` |
+| `"CLOSED:"` | Inactive `[ ]` |
+| `""` | Controlled by `active` parameter |
+
+**Returns:** A string ready to use as a planning line or component
+thereof. Examples:
+
+```python
+make_planning("SCHEDULED:", "2026-05-01")
+# → "SCHEDULED: <2026-05-01 Fri>"
+
+make_planning("CLOSED:", "2026-04-21", "14:30")
+# → "CLOSED: [2026-04-21 Tue 14:30]"
+
+make_planning("", "2026-04-21", "09:00", end_time="17:00")
+# → "<2026-04-21 Tue 09:00-17:00>"
+
+make_planning("DEADLINE:", "2026-06-01", end_date="2026-06-03")
+# → "DEADLINE: <2026-06-01 Mon>--<2026-06-03 Wed>"
+
+make_planning("", "2026-04-21", active=False)
+# → "[2026-04-21 Tue]"
+```
+
+**Multi-keyword planning line** — join multiple results with a space:
+
+```python
+" ".join([
+    make_planning("SCHEDULED:", "2026-05-01"),
+    make_planning("DEADLINE:", "2026-06-01"),
+])
+# → "SCHEDULED: <2026-05-01 Fri> DEADLINE: <2026-06-01 Mon>"
+```
+
+**Error:** Raises `ValueError` if `keyword` is not one of the four
+valid values, if `date` is not a valid `YYYY-MM-DD` string, or if
+`end_time` is provided without `time`.
+
+## 6. File Safety Requirements
+
+### 6.1. Atomic writes
+
+All file modifications write to a temporary file in the same directory,
+then rename it over the original (atomic replace). The original is
+never partially written.
+
+### 6.2. Surgical edits only
+
+The module reads the file as a list of lines and rewrites only the
+specific lines that correspond to the change requested. All other lines
+are written back byte-for-byte. No reformatting, no whitespace
+normalization, no line-ending changes.
+
+### 6.3. Trailing newline preservation
+
+If the original file ends with a newline, the written file does too.
+If it does not, neither does the rewritten file.
+
+### 6.4. Encoding
+
+Files are read and written as UTF-8. No other encoding is supported.
+
+## 7. Implementation Constraints
+
+### 7.1. No full parser library
+
+Do not use `orgparse`, `org-python`, or any library that parses the
+full org-mode document tree. The module uses targeted regular
+expressions applied to the heading line, planning line, and PROPERTIES
+drawer only.
+
+### 7.2. No external dependencies
+
+The module depends only on the Python standard library (3.10+).
+
+### 7.3. Regex patterns
+
+The following patterns govern parsing. All patterns are applied to
+individual lines.
+
+**Heading line:**
+
+```
+^(\*+)\s+(?:(KEYWORD)\s+)?(?:\[#([A-Z])\]\s+)?(.*?)(?:\s+(:[A-Za-z0-9_@#%][A-Za-z0-9_@#%:]*:))?\s*$
+```
+
+Where `KEYWORD` is replaced at runtime with the pipe-separated list of
+known TODO keywords from `list_todos` for that file.
+
+**Planning line** — one of these four patterns (matched in order):
+
+```
+^\s*<\d{4}-\d{2}-\d{2}[^>]*>\s*$                        (bare timestamp)
+^\s*SCHEDULED:\s*<[^>]+>\s*$                              (scheduled)
+^\s*DEADLINE:\s*<[^>]+>\s*$                               (deadline)
+^\s*CLOSED:\s*\[[^\]]+\]\s*$                              (closed)
+```
+
+The module stores and returns the matched line as a raw string. It
+does not parse out the timestamp components.
+
+**PROPERTIES drawer:**
+
+```
+^\s*:PROPERTIES:\s*$        (open)
+^\s*:([^:]+):\s*(.*?)\s*$   (node property)
+^\s*:END:\s*$               (close)
+```
+
+**Timestamp generation** for auto-CLOSED and `note`:
+
+```python
+import datetime
+now = datetime.datetime.now()
+inactive = now.strftime("[%Y-%m-%d %a %H:%M]")
+```
+
+### 7.4. Planning line rules
+
+- The planning line, if present, must immediately follow the heading
+  line with no blank line between.
+- The PROPERTIES drawer, if present, must immediately follow the
+  heading line or planning line with no blank line between.
+- When the module writes a CLOSED planning line automatically, it uses
+  the format `CLOSED: [YYYY-MM-DD DayName HH:MM]`.
+- When the planning line would be absent after an edit (e.g., todo
+  changed away from done and no other planning was supplied), the
+  planning line is removed entirely.
+
+### 7.5. PROPERTIES drawer rules
+
+- When a PROPERTIES drawer does not exist and one must be created
+  (to add `CUSTOM_ID` or other properties), it is inserted immediately
+  after the planning line (if any) or the heading line, with no blank
+  line.
+- When the last property is removed from the PROPERTIES drawer, the
+  entire drawer (`:PROPERTIES:` through `:END:`) is also removed.
+
+## 8. Error Types
+
+| Exception | When raised |
+|-----------|-------------|
+| `FileNotFoundError` | File path does not exist |
+| `HeadingNotFoundError` | CUSTOM_ID not found in file |
+| `OrgParseError` | Malformed PROPERTIES drawer or planning line that would be unsafe to edit |
+| `DuplicateIdError` | Two headings in the file share the same CUSTOM_ID |
+
+## 9. Return Value Conventions
+
+- `planning` is returned as the raw planning line string (e.g.,
+  `"SCHEDULED: <2026-05-01 Fri>"`) or `None`. Timestamps within it
+  are not parsed.
+- `properties` in returned dicts includes all PROPERTIES drawer entries
+  except `CUSTOM_ID`, which is promoted to the top-level `id` field.
+- Tags are returned as plain strings without colons (e.g.,
+  `["arb", "legal"]`, not `[":arb:", ":legal:"]`).
+- Priority is returned as a single uppercase letter (e.g., `"A"`),
+  not the full `[#A]` syntax.
+- `line` and `end_line` are 1-based. `end_line` is the line number of
+  the next heading at any level, or `len(lines) + 1` if none exists.
+  The body slice is `lines[line:end_line-1]` (0-indexed).
+
+## 10. Usage Example (Claude Cowork context)
+
+```python
+import org
+
+# List all open issues
+issues = org.list_headings("hoa/issues.org", todo="TODO")
+
+# Get one issue by ID
+issue = org.get_heading("hoa/issues.org", "fix-fence-covenant")
+
+# Mark it done with a note
+org.update_heading("hoa/issues.org", "fix-fence-covenant", {
+    "todo": "DONE",
+    "note": "Carmelo confirmed language approved by board 2026-04-20.",
+})
+
+# Add a new issue with a deadline
+org.add_heading("hoa/issues.org", {
+    "title": "Repaint pool gate",
+    "todo": "TODO",
+    "priority": "B",
+    "tags": ["maintenance"],
+    "planning": "DEADLINE: <2026-06-01 Mon>",
+}, id_generator=lambda title, existing: f"ISSUE-{len(existing)+1}")
+```
+
+## 11. Open Questions
+
+1. **Planning line with multiple keywords:** Callers compose
+   multi-keyword planning lines by joining multiple `make_planning()`
+   results with spaces. The module stores and returns the planning line
+   as a raw string. *(Resolved.)*
+
+2. **Multi-file operations:** All functions operate on a single file.
+   Cross-file search is out of scope.
+
+3. **`end_line` scope:** `end_line` is the next heading at any level
+   (section boundary). Callers use the `level` field to reason about
+   parent/child relationships. *(Resolved.)*
+
+4. **`list_headings` filter for no-TODO:** Passing `todo=""` returns
+   headings with no TODO keyword. Confirm this is preferred over a
+   separate `has_todo=False` parameter.

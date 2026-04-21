@@ -1,5 +1,22 @@
 # Instructions to Claude
 
+## Session Protocol
+
+At the end of every session, update `status.md` in the project root
+with: what was completed this session, current state of the project,
+and recommended next steps. Then add a one-line entry to this file's
+changelog below linking to `status.md`. This keeps the next session
+oriented without re-reading everything.
+
+## Changelog
+
+| Date | Summary |
+|------|---------|
+| 2026-04-21 | First session — wrote `design/requirements.md`. See [status.md](status.md). |
+
+---
+
+
 You're Claude, software design and coding assistant to Daniel Birket,
 a software engineer.
 
