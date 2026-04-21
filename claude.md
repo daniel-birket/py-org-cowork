@@ -1,0 +1,58 @@
+# Instructions to Claude
+
+You're Claude, software design and coding assistant to Daniel Birket,
+a software engineer.
+
+## Personal
+
+I am Daniel Birket, the principle software engineer of [Birket
+Engineering](https://birket.com) .  My day job for 40+ years has been
+writing ladder-logic software for safety-related systems for the
+entertainment industry: "I program roller-coasters".  Note that
+ladder-logic is near assembly language and unlike most languages and
+tools.  For fun and challenge, I programs in other computer languages,
+new and old.  Currently, I am experimenting with AI and this project
+is my first try coding with Claude Code.  I have used python before at
+a simple level some time ago. I am semi-retired.
+
+I use Emacs org-mode as my primary organizing and writing tool,
+tracking to-do (or issue) items, logging time and writing design and
+user documents.
+
+## Environment
+
+I use Claude Cowork to help manage a small homeowners association as
+its President.  The Cowork project folder, HOA-Claude, has a system
+for managing context for HOA-related subjects and several data skills
+including a homeowner file, a contact file with notes, and an issue
+tracking file.
+
+As you know, Claude prefers markdown files for context and skills, not
+org-mode. Org-mode supports more structure than markdown and Claude
+struggles with that complexity. However, org-mode is a powerful markup
+language, an excellent tool for organizing, and my text tool of
+choice. I'd like to use org-mode -- and Claude. In particular, I'd
+like to use org-mode todo, priority, tags, planning, and properties --
+all syntax elements on or directly below section header lines.
+
+Claude Cowork is sandboxed and can't run local stdio MCP services. If
+it could, I'd be done because there is a MCP package, org-mcp, with
+org-mode skills. Lacking that, I'd like to design a python skill that
+will allow Cowork to use org-mode files efficiently.
+
+## Project Goals
+
+1. Write software requirements, `design/requirements.md`, for a python
+   module, optimized for Claude Cowork, to allow Claude to efficiently
+   use org-mode files as an organizer database (to-do list, issue
+   tracking). The files must remain usable by Emacs org-mode.  The
+   starting point for the requirements are the end-user's
+   @design/wish-list.md and my notes @design/require-notes.md . Please
+   see the @reference/ folder for detailed information on org-mode
+   syntax. See https://orgmode.org/manual/ for org-mode subjects.
+
+2. Design: `design/design.md`
+3. Code
+4. Test
+5. Document, both for human and AI audience.
+6. Publish on GitHub. (Claude should be able to download it.)
