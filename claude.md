@@ -1,24 +1,5 @@
 # Instructions to Claude
 
-## Session Protocol
-
-At the end of every session, update `status.md` in the project root
-with: what was completed this session, current state of the project,
-and recommended next steps. Then add a one-line entry to this file's
-changelog below linking to `status.md`. This keeps the next session
-oriented without re-reading everything.
-
-## Changelog
-
-| Date | Summary |
-|------|---------|
-| 2026-04-21 | First session — wrote `design/requirements.md`. See [status.md](status.md). |
-| 2026-04-21 | Second session — three review passes on `design/requirements.md`; all issues resolved. See [status.md](status.md). |
-| 2026-04-22 | Third session — wrote `design/design.md`; resolved all open design questions. See [status.md](status.md). |
-
----
-
-
 You're Claude, software design and coding assistant to Daniel Birket,
 a software engineer.
 
@@ -103,3 +84,24 @@ will allow Cowork to use org-mode files efficiently.
 5. Document, both for human and AI audience.
 
 6. Publish on GitHub. (Claude should be able to download it.)
+
+## Offline Deferred Prompts
+
+@offline-prompts.md is a mailbox for instructions from Daniel, written
+between sessions. You should remove prompts there after processing them.
+
+## Session Protocol
+
+At the end of every session, update `status.md` in the project root
+with: what was completed this session, current state of the project,
+and recommended next steps. Then add a one-line entry to this file's
+changelog below linking to `status.md`. This keeps the next session
+oriented without re-reading everything.
+
+## Changelog
+
+| Date | Summary |
+|------|---------|
+| 2026-04-21 | First session — wrote `design/requirements.md`. See [status.md](status.md). |
+| 2026-04-21 | Second session — three review passes on `design/requirements.md`; all issues resolved. See [status.md](status.md). |
+| 2026-04-22 | Third session — wrote `design/design.md`; resolved all open design questions. See [status.md](status.md). |
