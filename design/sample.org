@@ -1,0 +1,19 @@
+#+title: Issue List
+#+tags: TODO WAIT HOLD | DONE DEAD
+
+* TODO [#A] Heading Title Here                                    :tag1:tag2:
+DEADLINE: <2026-04-24 Fri>
+:PROPERTIES:
+:CUSTOM_ID: heading-title-here
+:END:
+- Note [2026-04-21 Tue 18:44] by danielb \\
+  This is the second note created. It goes above the older one.
+- Note [2026-04-21 Tue 18:25] by danielb \\
+  This is the first note created.
+  It has two lines.
+<2026-04-21 Tue>
+This is line one of the body text.
+This is line two.
+
+
+

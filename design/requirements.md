@@ -2,7 +2,7 @@
 
 **Version:** 0.1  
 **Date:** 2026-04-20  
-**Author:** Daniel Birket  
+**Author:** Claude & Daniel Birket  
 **Status:** Draft
 
 ## 1. Purpose
@@ -10,9 +10,10 @@
 `py-org-cowork` is a Python module that allows Claude (running inside
 Claude Cowork) to search, read, and surgically edit Emacs org-mode
 files. It is not a general-purpose org-mode parser. Its scope is
-limited to the structured elements adjacent to headings: TODO keywords,
-priority, tags, the planning line, and PROPERTIES drawers. Body text
-between headings is left to the caller.
+limited to the structured elements adjacent to headings: TODO
+keywords, priority, tags, the planning line, and PROPERTIES drawers,
+notes, and timestamp. Body text between headings is left to the
+caller.
 
 The guiding constraint: **org files must remain byte-for-byte identical
 except for the specific lines changed.** No round-trip re-serialization.
@@ -40,37 +41,57 @@ see no unexpected changes.
 - Any org feature not on a heading line or in the immediately
   following planning line or PROPERTIES drawer
 
+## Example Heading Block and Section Body
+
+This is an example heading block and body
+
+``` org
+* TODO [#A] Heading Title Here                                    :tag1:tag2:
+DEADLINE: <2026-04-24 Fri>
+:PROPERTIES:
+:CUSTOM_ID: heading-title-here
+:END:
+- Note [2026-04-21 Tue 18:44] by Firstname Lastname \\
+  This is the second note created. It goes above the older one.
+- Note [2026-04-21 Tue 18:25] by Firstname Lastname \\
+  This is the first note created.
+  It has two lines.
+<2026-04-21 Tue>
+This is line one of the body text.
+This is line two.
+```
+
 ## 3. Definitions
 
 **Heading line** — An unindented line beginning with one or more
 asterisks followed by a space, per org-mode syntax:
 
 ```
-STARS KEYWORD PRIORITY TITLE TAGS
+STARS TODO PRIORITY TITLE TAGS
 ```
 
 where:
 - `STARS` — one or more `*` characters followed by a space; count is
   heading level
-- `KEYWORD` (optional) — a TODO state word (e.g., `TODO`, `DONE`)
+- `TODO` (optional) — a TODO state word (e.g., `TODO`, `DONE`)
 - `PRIORITY` (optional) — `[#A]`, `[#B]`, or `[#C]` (or any
   single uppercase letter)
 - `TITLE` — the heading text (ITEM)
 - `TAGS` (optional) — colon-delimited tag list, e.g., `:tag1:tag2:`
 
 **Planning line** — The single line immediately after the heading line
-(no blank line between), in one of the following four formats:
+(no blank line between), containing a space-separated list of planning
+entries, each entry in one of the following three formats:
 
-| Format | Example | Meaning |
-|--------|---------|---------|
-| `<timestamp>` | `<2026-04-20 Mon>` | Bare timestamp: the date-time of the item |
-| `SCHEDULED: <timestamp>` | `SCHEDULED: <2026-05-01 Fri>` | When work on the item should begin |
-| `DEADLINE: <timestamp>` | `DEADLINE: <2026-06-01 Mon>` | When the item is due |
-| `CLOSED: [timestamp]` | `CLOSED: [2026-04-20 Mon 14:30]` | When the item was marked done |
+| Format                   | Example                          | Meaning                                   |
+|--------------------------|----------------------------------|-------------------------------------------|
+| `SCHEDULED: <timestamp>` | `SCHEDULED: <2026-05-01 Fri>`    | When work on the item should begin        |
+| `DEADLINE: <timestamp>`  | `DEADLINE: <2026-06-01 Mon>`     | When the item is due                      |
+| `CLOSED: [timestamp]`    | `CLOSED: [2026-04-20 Mon 14:30]` | When the item was marked done             |
 
-A planning line is absent when none of these applies. Each heading has
-at most one planning line. The module stores and returns the planning
-line as a raw string.
+A planning line is absent when none of ["SCHEDULED:", "DEADLINE:",
+"CLOSED:"] appears. Each heading has at most one planning line. The
+module stores and returns the planning line as a raw string.
 
 **PROPERTIES drawer** — Immediately after the heading line and optional
 planning line (no blank line between):
@@ -92,6 +113,14 @@ DEADLINE.
 
 **Inactive timestamp** — `[YYYY-MM-DD DayName]` or with time. Used
 for CLOSED and log notes.
+
+**Timestamp Line** -- The line after the heading, planning line (if
+present), and PROPERTIES drawer (if present), Notes block (if
+present), and immediately before the body. This line is reserved for
+an active timestamp indicating the date (and maybe time) of the
+item. Org-mode permits a timestamp anywhere in the headline or
+body. This module will use the convention of using the first line of
+the body for the timestamp.
 
 **Line hint** — A line number returned by `list_headings` or
 `get_heading`. It is a performance hint only. It is valid until the
@@ -166,25 +195,29 @@ all supplied filters (filters are ANDed).
 
 **Returns:** A list of dicts, one per matching heading, with keys:
 
-| Key | Type | Description |
-|-----|------|-------------|
-| `id` | str | CUSTOM_ID |
-| `title` | str | Heading text (ITEM), no stars/keyword/priority/tags |
-| `level` | int | Heading level (number of asterisks) |
-| `todo` | str \| None | TODO keyword, or None |
-| `priority` | str \| None | Priority letter (`A`, `B`, `C`), or None |
-| `tags` | list[str] | Tags, may be empty list |
-| `planning` | str \| None | Raw planning line string, or None if absent |
-| `properties` | dict[str,str] | All PROPERTIES drawer entries except CUSTOM_ID |
-| `line` | int | 1-based line number of the heading line |
-| `end_line` | int | 1-based line number of the next heading at any level, or end-of-file + 1 |
+| Key          | Type              | Description                                                              |
+|--------------|-------------------|--------------------------------------------------------------------------|
+| `id`         | str               | CUSTOM_ID                                                                |
+| `title`      | str               | Heading text (ITEM), no stars/keyword/priority/tags                      |
+| `level`      | int               | Heading level (number of asterisks)                                      |
+| `todos`      | list[str] \| None | TODO keyword, or None                                                    |
+| `priority`   | str \| None       | Priority letter (`A`, `B`, `C`), or None                                 |
+| `tags`       | list[str]         | Tags, may be empty list                                                  |
+| `planning`   | str \| None       | Raw planning line string, or None if absent                              |
+| `properties` | dict[str,str]     | All PROPERTIES drawer entries except CUSTOM_ID                           |
+| `timestamp`  | str \| None       | Raw timestamp line string, or None if absent                             |
+| `line`       | int               | 1-based line number of the heading line                                  |
+| `end_line`   | int               | 1-based line number of the next heading at any level, or end-of-file + 1 |
 
 **Filters:**
-- `todo` — if supplied, return only headings with this exact TODO
-  keyword. Pass `""` to return headings with no TODO keyword.
-- `tag` — if supplied, return only headings that include this tag.
-- `priority` — if supplied, return only headings with this priority
-  letter (e.g., `"A"`).
+- `todos` — if supplied, return only headings with one of these exact TODO
+  keywords. Pass `{""}` to return only headings with no TODO keyword.
+- `tags` — if supplied, return only headings that include one of these exact tags.
+- `priority` — a list of letters (or a space) as a string: "AB". If supplied,
+  return only headings with one of these priority letters (e.g., `"A"`).
+  - If None or "", do not filter by priority.
+  - If " ", return only headings with no priority.
+  - If " AB", return only headings with no priority, or A, or B priorities.
 
 **Error:** Raises `FileNotFoundError` if the file does not exist.
 Raises `OrgParseError` if a heading's PROPERTIES drawer is malformed
@@ -212,11 +245,11 @@ hint is wrong (heading has moved).
 
 **`body_limit`** controls how much body text is returned:
 
-| Value | Behavior |
-|-------|----------|
-| `300` (default) | First 300 characters of body text |
-| `0` | `body` key is `""` — no body text returned |
-| `None` | Full body text, no limit |
+| Value           | Behavior                                   |
+|-----------------|--------------------------------------------|
+| `300` (default) | First 300 characters of body text          |
+| `0`             | `body` key is `""` — no body text returned |
+| `None`          | Full body text, no limit                   |
 
 Truncation is on a character boundary; no attempt is made to break at
 a word or line boundary.
@@ -224,9 +257,12 @@ a word or line boundary.
 **Returns:** Same dict structure as each element of `list_headings`
 return value, plus:
 
-| Key | Type | Description |
-|-----|------|-------------|
-| `body` | str | Body text from end of PROPERTIES drawer (or planning line, or heading line) to `end_line`, exclusive. Subject to `body_limit`. May be empty. |
+| Key     | Type | Description                                                       |
+|---------|------|-------------------------------------------------------------------|
+| `notes` | str  | All raw note lines including timestamps and multi-line note text. |
+| `body`  | str  | Body text from end of PROPERTIES drawer                           |
+|         |      | (or planning line, or heading line) to `end_line`, exclusive.     |
+|         |      | Subject to `body_limit`. May be empty.                            |
 
 **Error:** Raises `FileNotFoundError` if the file does not exist.
 
@@ -250,17 +286,31 @@ heading record (same structure as `get_heading` return value, without
 
 **`changes` keys** (all optional):
 
-| Key | Type | Description |
-|-----|------|-------------|
-| `todo` | str \| None | Set TODO keyword. `None` removes it. |
-| `priority` | str \| None | Set priority letter. `None` removes it. |
-| `title` | str | Replace heading title text. |
-| `tags_add` | list[str] | Tags to add (merged with existing). |
-| `tags_remove` | list[str] | Tags to remove. |
-| `planning` | str \| None | Replace the entire planning line with this raw string. `None` removes it. See note on auto-CLOSED below. |
-| `properties_set` | dict[str,str] | Properties to add or update in PROPERTIES drawer. |
-| `properties_remove` | list[str] | Property keys to remove from PROPERTIES drawer. |
-| `note` | str | Text of a log note to append. |
+| Key                 | Type          | Description                                                           |
+|---------------------|---------------|-----------------------------------------------------------------------|
+| `todo`              | str \| None   | Set TODO keyword. "text" replaces it. "" removes it.                  |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+| `priority`          | str \| None   | Set priority letter. "text" replaces it. "" removes it.               |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+| `title`             | str           | Replace heading title text. "text" replaces it. "" is a ValueError.   |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+| `tags_add`          | list[str]     | Tags to add (merged with existing). [""] is a ValueError              |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+| `tags_remove`       | list[str]     | Tags to remove. [""] is a ValueError                                  |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+| `planning`          | str \| None   | Replace the entire planning line with this raw string. "" removes it. |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+|                     |               | See note on auto-CLOSED below.                                        |
+| `properties_set`    | dict[str,str] | Properties to add or update in PROPERTIES drawer.                     |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+| `properties_remove` | list[str]     | Property keys to remove from PROPERTIES drawer. [""] is a ValueError  |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+| `note`              | str           | Text of a log note to insert. "" is a ValueError                      |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
+| 'timestamp'         | str           | active timestamp                                                      |
+
+There is no way to remove an existing note, only insert a new one
+above the others, if any.
 
 **Automatic CLOSED behavior:**
 
@@ -269,29 +319,33 @@ in the file's `#+TODO:` declaration, defaulting to `DONE`):
 
 - If the current planning line already contains `CLOSED:`, it is left
   unchanged.
-- Otherwise, the planning line is replaced with
-  `CLOSED: [current-datetime]`. If a prior planning line existed with
-  a different format (bare timestamp, SCHEDULED, or DEADLINE), that
-  line is overwritten.
+- If it does not already exist, the planning line is set to
+  `CLOSED: [current-datetime]`.
+- If a prior planning line existed with a different format (SCHEDULED or DEADLINE),
+  `CLOSED: [current-datetime]` is appended, separated by a space.
 
 When `todo` is changed away from a done-state keyword and the planning
-line is `CLOSED: [...]`, the planning line is removed. If `planning`
-is also provided in `changes`, it takes precedence over the auto-remove
-behavior.
+line is `CLOSED: [...]`, the `CLOSED: [current-datetime]` planning
+entry is removed from the space-separated list of planning entries. If
+`planning` is also provided in `changes`, it takes precedence over the
+auto-remove behavior.
 
 If both `todo` (→ done) and `planning` are in `changes`, the module
 writes the caller-supplied `planning` string and then ensures
 `CLOSED:` is present in it, appending it if missing.
 
-**`note` behavior:**
-Appends a log note in org-mode format immediately after the heading's
-PROPERTIES drawer (or planning line, or heading line if neither
-exists), before any existing body text:
+**`note` behavior:** Inserts a log note in org-mode format (with
+current [date-time] and user name) immediately after the heading's
+PROPERTIES drawer, before previous notes, before the timestamp line,
+and before any existing body text:
 
 ```org
-- Note taken on [YYYY-MM-DD DayName HH:MM] \\
+- Note [YYYY-MM-DD DayName HH:MM] by <username> \\
   <note text>
 ```
+
+New notes are inserted at the top of the list of notes, after the
+PROPERTIES drawer, which must exist (to have an `id`).
 
 Multi-line notes: each continuation line is indented two spaces.
 
@@ -302,10 +356,14 @@ Multi-line notes: each continuation line is indented two spaces.
   or automatic CLOSED behavior modifies it.
 - The PROPERTIES drawer is edited in place, adding/removing/updating
   individual `:KEY: VALUE` lines only.
-- No other lines are touched.
+- Notes are inserted after the PROPERTIES drawer. Older notes are not
+  touched.
+- The timestamp line is changed only when 'timestamp' in 'changes' modifies it.
+- Body lines are not touched.
 
 **Error:** Raises `HeadingNotFoundError` if no heading with `id`
 exists. Raises `FileNotFoundError` if the file does not exist.
+Raises ValueError for nonsense values (see above) with a usage hint message.
 
 ---
 
@@ -314,6 +372,7 @@ exists. Raises `FileNotFoundError` if the file does not exist.
 ```python
 def add_heading(
     file: str,
+    title: str,
     data: dict,
     parent_id: str | None = None,
     id_generator: callable | None = None,
@@ -326,23 +385,31 @@ section (before the next heading at the same or higher level as the
 parent). If `parent_id` is `None`, the new heading is appended at the
 end of the file.
 
+`title` is required. None and "" is a ValueError.
+
+`id` is generated automatically from the title or id_generator.
+
 **`data` keys:**
 
-| Key | Type | Required | Description |
-|-----|------|----------|-------------|
-| `title` | str | Yes | Heading title text |
-| `level` | int | No | Heading level. Defaults to parent's level + 1, or 1 if no parent. |
-| `todo` | str | No | Initial TODO keyword |
-| `priority` | str | No | Priority letter |
-| `tags` | list[str] | No | Initial tags |
-| `planning` | str | No | Initial planning line raw string |
-| `properties` | dict[str,str] | No | Additional properties (CUSTOM_ID is excluded; it is assigned by the module) |
-| `body` | str | No | Initial body text appended after the PROPERTIES drawer |
+All keys are optional.
+
+| Key          | Type          | Description                                                                 |
+|--------------|---------------|-----------------------------------------------------------------------------|
+| `level`      | int           | Heading level. Defaults to parent's level + 1, or 1 if no parent.           |
+| `todo`       | str           | Initial TODO keyword                                                        |
+| `priority`   | str           | Priority letter                                                             |
+| `tags`       | list[str]     | Initial tags                                                                |
+| `planning`   | str           | Initial planning line raw string, appended after the heading line           |
+| `properties` | dict[str,str] | Additional properties (CUSTOM_ID is excluded; it is assigned by the module) |
+| 'timestamp'  | str           | Active timestamp string, appended after the PROPERTIES drawer.              |
+| `body`       | str           | Initial body text appended after the timestamp line or PROPERTIES drawer.   |
+
+Absent key, key=None, and key="" --> do not write the data.
 
 **Behavior:** Generates and assigns a CUSTOM_ID via `id_generator`
 (default: slug). Writes the heading, optional planning line,
 PROPERTIES drawer, and optional body. Returns the new heading's
-metadata record (same structure as `get_heading`, without `body`).
+metadata record (same structure as `get_heading`, without `body` or `notes`).
 
 **Error:** Raises `HeadingNotFoundError` if `parent_id` is supplied
 but not found. Raises `FileNotFoundError` if the file does not exist.
@@ -385,8 +452,11 @@ def list_todos(file: str) -> dict
 Sources, in priority order:
 
 1. `#+TODO:` file-level keyword line (e.g., `#+TODO: TODO WAIT HOLD | DEAD DONE`).
-2. TODO keywords actually present on heading lines (all placed in
-   `"active"` since done-state cannot be inferred without declaration).
+2. TODO keywords actually present on heading lines.
+
+Without a `#+TODO:` line to define "active" and "done", "DONE" is
+always "done" type. TODO keywords on appearing on headings where the
+planning line contains "CLOSED:" are also "done" type.
 
 Default when no source is available: `{"active": ["TODO"], "done": ["DONE"]}`.
 
@@ -408,30 +478,37 @@ def make_planning(
 ```
 
 **Effect:** Assembles and returns one valid org-mode planning component
-string. Pure function — no file I/O.
+string or bare timestamp. Pure function — no file I/O.
 
 **Parameters:**
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `keyword` | str | `""`, `"SCHEDULED:"`, `"DEADLINE:"`, or `"CLOSED:"` |
-| `date` | str | `"YYYY-MM-DD"`. Day name is computed automatically. |
-| `time` | str \| None | `"HH:MM"`, optional. |
+| Parameter  | Type        | Description                                                                 |
+|------------|-------------|-----------------------------------------------------------------------------|
+| `keyword`  | str         | `""`, `"SCHEDULED:"`, `"DEADLINE:"`, or `"CLOSED:"`                         |
+| `date`     | str         | `"YYYY-MM-DD"`. Day name is computed automatically.                         |
+| `time`     | str \| None | `"HH:MM"` or `H:MM`, optional.                                              |
 | `end_date` | str \| None | `"YYYY-MM-DD"` for a multi-day range. Produces `<date>--<end_date>` format. |
-| `end_time` | str \| None | `"HH:MM"` for a same-day time range. Produces `<date time-end_time>` format. Ignored when `end_date` is provided. |
-| `active` | bool | Bracket type when `keyword=""`: `True` → `< >`, `False` → `[ ]`. Ignored for named keywords (bracket type is forced). |
+| `end_time` | str \| None | `"HH:MM"` for a same-day or end-day time range. See below.                  |
+| `active`   | bool = True | Bracket type when `keyword=""`: `True` → `< >`, `False` → `[ ]`.            |
+|            |             | Ignored for named keywords (bracket type is forced).                        |
+
+When `keyword`="", `active` defaults to True.
+
+If `end_time` is provided and `end_date` is None, produces `<date time-end_time>` format.
+
+If `end_date` and `end_time` are both provided, produces: `<date time>--<end_date end_time>` format.
 
 **Bracket type forced by keyword:**
 
-| keyword | Brackets |
-|---------|----------|
-| `"SCHEDULED:"` | Active `< >` |
-| `"DEADLINE:"` | Active `< >` |
-| `"CLOSED:"` | Inactive `[ ]` |
-| `""` | Controlled by `active` parameter |
+| keyword        | Brackets                         |
+|----------------|----------------------------------|
+| `"SCHEDULED:"` | Active `< >`                     |
+| `"DEADLINE:"`  | Active `< >`                     |
+| `"CLOSED:"`    | Inactive `[ ]`                   |
+| `""`           | Controlled by `active` parameter |
 
 **Returns:** A string ready to use as a planning line or component
-thereof. Examples:
+thereof, or as a timestamp line. Examples:
 
 ```python
 make_planning("SCHEDULED:", "2026-05-01")
@@ -446,9 +523,18 @@ make_planning("", "2026-04-21", "09:00", end_time="17:00")
 make_planning("DEADLINE:", "2026-06-01", end_date="2026-06-03")
 # → "DEADLINE: <2026-06-01 Mon>--<2026-06-03 Wed>"
 
+make_planning("", "2026-04-21", "09:00", end_date="2026-06-03", end_time="17:00")
+# → "<2026-04-21 Tue 09:00>--<2026-06-03 Wed 17:00>"
+
 make_planning("", "2026-04-21", active=False)
 # → "[2026-04-21 Tue]"
 ```
+
+**Error:** Raises `ValueError` if `keyword` is not one of the four
+valid values, if `date` or `end_date` is not a valid `YYYY-MM-DD`
+string, if `time` or `end_time` is not a valid `HH:MM` or `H:MM` string, or if
+`end_time` is provided without `time`. In each case, the error message
+must include a hint giving the valid options or format.
 
 **Multi-keyword planning line** — join multiple results with a space:
 
@@ -459,10 +545,6 @@ make_planning("", "2026-04-21", active=False)
 ])
 # → "SCHEDULED: <2026-05-01 Fri> DEADLINE: <2026-06-01 Mon>"
 ```
-
-**Error:** Raises `ValueError` if `keyword` is not one of the four
-valid values, if `date` is not a valid `YYYY-MM-DD` string, or if
-`end_time` is provided without `time`.
 
 ## 6. File Safety Requirements
 
@@ -509,11 +591,14 @@ individual lines.
 **Heading line:**
 
 ```
-^(\*+)\s+(?:(KEYWORD)\s+)?(?:\[#([A-Z])\]\s+)?(.*?)(?:\s+(:[A-Za-z0-9_@#%][A-Za-z0-9_@#%:]*:))?\s*$
+^(\*+)\s+(?:(TODO)\s+)?(?:\[#([A-Z])\]\s+)?(.*?)(?:\s+(:[A-Za-z0-9_@#%][A-Za-z0-9_@#%:]*:))?\s*$
 ```
 
-Where `KEYWORD` is replaced at runtime with the pipe-separated list of
+Where `TODO` is replaced at runtime with the pipe-separated list of
 known TODO keywords from `list_todos` for that file.
+
+Q: How to parse headings initially when scanning for TODO keywords
+used in the file? -- Daniel Birket
 
 **Planning line** — one of these four patterns (matched in order):
 
@@ -526,6 +611,9 @@ known TODO keywords from `list_todos` for that file.
 
 The module stores and returns the matched line as a raw string. It
 does not parse out the timestamp components.
+
+Q: How to parse a planning line that has more than one of these
+entries? -- Daniel Birket
 
 **PROPERTIES drawer:**
 
@@ -564,14 +652,48 @@ inactive = now.strftime("[%Y-%m-%d %a %H:%M]")
 - When the last property is removed from the PROPERTIES drawer, the
   entire drawer (`:PROPERTIES:` through `:END:`) is also removed.
 
+Comment: As a PROPERTIES drawer is created by list_headings() to hold
+`CUSTOM_ID` and it is never changed or removed by this module, manual
+removal of `CUSTOM_ID` by the user is required to make a PROPERTIES
+drawer removable. Also a missing `CUSTOM_ID` would be repaired by the
+next call to list_headings(). -- Daniel Birket
+
+### Notes Block
+
+A notes block looks like this:
+
+``` org
+- Note [2026-04-21 Tue 18:44] by Firstname Lastname \\
+  This is the second note created. It goes above the older one.
+- Note [2026-04-21 Tue 18:25] by Firstname Lastname \\
+  This is the first note created.
+  It has two lines.
+```
+
+It comes after the headline, planning line, and property drawer. It
+comes before the timestamp line and the body text. Notice that it is
+an org-mode list with either "- " or " " starting every line.  The
+first line of each entry includes "Note ", an inactive timestamp (when
+the note was created), " by ", and the user's name (from Claude's
+memory is ok.) and a " \\" hard-wrap ending.
+
+### Timestamp Line
+
+In org-mode, an active timestamp anywhere in the body will set the
+date of the entry in the agenda. For simplicity, we will restrict the
+timestamp to the first line below the notes block, on a line by
+itself, and above the rest of the body and treat it as data separate
+from the body. An Emacs user must use this convention to be
+compatible with this module.
+
 ## 8. Error Types
 
-| Exception | When raised |
-|-----------|-------------|
-| `FileNotFoundError` | File path does not exist |
-| `HeadingNotFoundError` | CUSTOM_ID not found in file |
-| `OrgParseError` | Malformed PROPERTIES drawer or planning line that would be unsafe to edit |
-| `DuplicateIdError` | Two headings in the file share the same CUSTOM_ID |
+| Exception              | When raised                                                               |
+|------------------------|---------------------------------------------------------------------------|
+| `FileNotFoundError`    | File path does not exist                                                  |
+| `HeadingNotFoundError` | CUSTOM_ID not found in file                                               |
+| `OrgParseError`        | Malformed PROPERTIES drawer or planning line that would be unsafe to edit |
+| `DuplicateIdError`     | Two headings in the file share the same CUSTOM_ID                         |
 
 ## 9. Return Value Conventions
 
@@ -632,3 +754,15 @@ org.add_heading("hoa/issues.org", {
 4. **`list_headings` filter for no-TODO:** Passing `todo=""` returns
    headings with no TODO keyword. Confirm this is preferred over a
    separate `has_todo=False` parameter.
+
+## Discoverability
+
+Claude in Cowork must be able to quickly re-learn how to use this module.
+
+- Must use module level docstring explaining its purpose. Include
+  usage hints like joining make_planning() results with a space.
+- Must use function level docstrings with purpose and detailing Args,
+  Returns, Raises, and Examples.
+- Must explain usage and types of dict arguments and returns
+- Must use type hints
+- Define constants for fixed strings like "DEADLINE:"

@@ -49,8 +49,9 @@ org-mode. Org-mode supports more structure than markdown and Claude
 struggles with that complexity. However, org-mode is a powerful markup
 language, an excellent tool for organizing, and my text tool of
 choice. I'd like to use org-mode -- and Claude. In particular, I'd
-like to use org-mode todo, priority, tags, planning, and properties --
-all syntax elements on or directly below section header lines.
+like to use org-mode todo, priority, tags, planning, notes, and
+properties -- all syntax elements on or directly below section header
+lines.
 
 Claude Cowork is sandboxed and can't run local stdio MCP services. If
 it could, I'd be done because there is a MCP package, org-mcp, with
@@ -67,9 +68,36 @@ will allow Cowork to use org-mode files efficiently.
    @design/wish-list.md and my notes @design/require-notes.md . Please
    see the @reference/ folder for detailed information on org-mode
    syntax. See https://orgmode.org/manual/ for org-mode subjects.
+   - Review. Sleep on it and review again fresh.
 
 2. Design: `design/design.md`
+   - I barely know python. You _breath_ python. Take my suggestions
+     for how to design a python module in that light. That said, this
+     is how I would do it in many languages:
+   - Data flow and types first. Decompose functions. Include type hints.
+   - Detail argument (and dict argument) types and type and value
+     checking and their error messages. Detail the behavior of absent
+     dict keys, key=None, key="", and key="text".
+   - Explain key or unusual algorithms but don't get bogged down in
+     code. Design key regex patterns.
+   - Code documentation before code. Include module and function
+     docstrings. Claude needs to understand the module on cold
+     reading. Be complete but concise. You _are_ the user but you
+     don't remember. Mind your token burden.
+   - You are amazing and amazingly fast but you make (and recover from)
+     errors fast too. Include all errors and error message
+     strings. Claude will need good concise hints to fix erroneous
+     usage.
+   - Review. Sleep on it and review again fresh.
+
 3. Code
+   - I don't know how much you can code at once. I suggest that we
+     work top-down and start with all stubs and docstrings and then
+     refine by stages.
+
 4. Test
+   - We're going to need a test suite.
+
 5. Document, both for human and AI audience.
+
 6. Publish on GitHub. (Claude should be able to download it.)
