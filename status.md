@@ -1,55 +1,65 @@
 # Session Status
 
-## 2026-04-21 — End of Second Session
+## 2026-04-22 — End of Third Session
 
 ### Completed This Session
 
-- Three full cold-reads of `design/requirements.md`, each finding and
-  reporting issues. Daniel edited between rounds; Claude made the final
-  round of edits directly.
-- Issues resolved across all rounds (cumulative):
-  - Renamed filter params to `todo_filter`/`tag_filter` (now `list[str] | None`)
-  - Fixed return dict: `todo: str` (was `todos: list`), `priority: str`,
-    `planning: str`, `timestamp: str` — all use `""` for absent, not `None`
-  - Added `body_line` to return dict; fixed body slice formula
-  - Made `body_line` and `end_line` 0-based slice indices; `line` stays
-    1-based hint. Body slice is now `lines[body_line:end_line]` — clean.
-  - Fixed `add_heading` usage example (title is positional arg, not in dict)
-  - Moved bare-timestamp regex from planning-line section to Timestamp Line section
-  - Resolved multi-keyword planning line detection: check for presence of
-    SCHEDULED:/DEADLINE:/CLOSED: substring
-  - `list_todos`: falls back to `{"active":["TODO"],"done":["DONE"]}` if
-    no `#+TODO:` line found (does not raise; compatible with vanilla org files)
-  - `list_tags`: returns union of `#+TAGS:` declarations and heading tags
-  - `DuplicateIdError` documented in §5.1 and §8
-  - `properties_remove`/`properties_set` CUSTOM_ID protection documented
-  - `tags_add`/`tags_remove` idempotent behavior documented
-  - Fixed single-quote/backtick inconsistencies throughout
-  - Removed all answered prompt blocks
+- Discussed design philosophy: what belongs in `design.md` vs. deferred
+  to code.  Conclusion: design captures decisions that are expensive to
+  change later — public API shapes, internal data model, key algorithms,
+  regex patterns, all docstrings, and all error messages.
+- Wrote `design/design.md` from scratch, covering:
+  - Module layout and module docstring (ready to paste into `org.py`)
+  - Constants and custom exception classes with exact message templates
+  - `_HeadingBlock` dataclass: all fields with types and semantics
+  - Public `HeadingDict` return type
+  - Full parsing pipeline: `_read_file`, `_write_file` (atomic),
+    `_parse_todos`, `_build_heading_re`, `_is_planning_line`,
+    `_parse_properties_drawer`, `_parse_content_after_drawer`
+    (note-detection algorithm), `_parse_file`, `_find_in_blocks`,
+    `_block_to_dict`
+  - ID generation: `_slug` (Pandoc algorithm) and `_assign_custom_ids`
+    (bottom-up insertion to preserve earlier line indices)
+  - Timestamp utilities: `_day_name`, `_now_inactive_ts`
+  - Editing helpers: `_build_heading_line`, `_edit_properties_drawer`,
+    `_insert_note`, `_apply_closed_logic`
+  - All 7 public function docstrings with Args/Returns/Raises/Examples
+  - Validation helpers with all ValueError messages
+  - Key design decisions documented (rationale for choices)
+- Resolved all three open design questions (§15):
+  1. **Note author:** require non-empty `author` when `note` is in
+     `changes`; raise `ValueError: "author is required when 'note' is
+     provided"`.  Claude uses the user's name or its own from memory.
+  2. **Body newline in `add_heading`:** auto-append `\n` if missing.
+  3. **`priority_filter` no-priority:** space char `" "` = no explicit
+     priority (sorts as B/Normal).  `" B"` = all Normal items.
+     `" AB"` = High and Normal.
 
 ### Current State
 
-`design/requirements.md` is in good shape — no known open issues remain.
-Ready to serve as input for `design/design.md`.
+`design/design.md` is complete with all questions resolved.
+`design/requirements.md` remains the stable spec.
+Neither `org.py` nor tests exist yet.
 
 ### Next Steps
 
-1. Write `design/design.md`:
-   - Internal data structures (heading block in memory)
-   - Parsing pass: single-walk file scan
-   - Edit pass: surgical line replacement strategy
-   - Key algorithms: slug generator, planning line assembly, note insertion
-   - Module and function docstrings (draft)
-2. Stub out `org.py` with all signatures, type hints, constants, docstrings
-3. Implement and test function by function, starting with `list_todos`,
-   `list_headings`, and `get_heading`
+1. Daniel reviews `design/design.md` offline and notes any issues.
+2. On return: resolve any review findings, then stub out `org.py`:
+   - Module docstring, imports, constants, exception classes
+   - `_HeadingBlock` dataclass
+   - All public function signatures with type hints and docstrings
+   - All private function stubs with docstrings
+3. Implement bottom-up: `list_todos` → `list_tags` → `list_headings` →
+   `get_heading` → `make_planning` → `update_heading` → `add_heading`
+4. Write test suite alongside or immediately after each function.
 
 ### Files of Note
 
 | File | Status |
 |------|--------|
 | `design/requirements.md` | Complete, reviewed, no known open issues |
+| `design/design.md` | Complete, all open questions resolved |
 | `design/wish-list.md` | Reference — end-user API conversation |
 | `design/require-notes.md` | Reference — Daniel's requirement notes |
 | `reference/Org-Syntax.md` | Reference — org-mode syntax spec |
-| `design/design.md` | Not yet written |
+| `org.py` | Not yet written |
