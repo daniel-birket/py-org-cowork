@@ -13,6 +13,7 @@ oriented without re-reading everything.
 | Date | Summary |
 |------|---------|
 | 2026-04-21 | First session — wrote `design/requirements.md`. See [status.md](status.md). |
+| 2026-04-21 | Second session — three review passes on `design/requirements.md`; all issues resolved. See [status.md](status.md). |
 
 ---
 

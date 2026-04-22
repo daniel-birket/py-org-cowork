@@ -1,5 +1,6 @@
 #+title: Issue List
-#+tags: TODO WAIT HOLD | DONE DEAD
+#+todo: TODO WAIT HOLD | DONE DEAD
+#+tags: tag1 tag2
 
 * TODO [#A] Heading Title Here                                    :tag1:tag2:
 DEADLINE: <2026-04-24 Fri>

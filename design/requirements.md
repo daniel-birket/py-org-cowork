@@ -46,6 +46,10 @@ see no unexpected changes.
 This is an example heading block and body
 
 ``` org
+#+title: Issue List
+#+todo: TODO WAIT HOLD | DONE DEAD
+#+tags: tag1 tag2
+
 * TODO [#A] Heading Title Here                                    :tag1:tag2:
 DEADLINE: <2026-04-24 Fri>
 :PROPERTIES:
@@ -182,9 +186,9 @@ prior tool), the module uses it as-is and does not regenerate it.
 ```python
 def list_headings(
     file: str,
-    todo: str | None = None,
-    tag: str | None = None,
-    priority: str | None = None,
+    todo_filter: list[str] | None = None,
+    tag_filter: list[str] | None = None,
+    priority_filter: str | None = None,
     id_generator: callable | None = None,
 ) -> list[dict]
 ```
@@ -195,25 +199,26 @@ all supplied filters (filters are ANDed).
 
 **Returns:** A list of dicts, one per matching heading, with keys:
 
-| Key          | Type              | Description                                                              |
-|--------------|-------------------|--------------------------------------------------------------------------|
-| `id`         | str               | CUSTOM_ID                                                                |
-| `title`      | str               | Heading text (ITEM), no stars/keyword/priority/tags                      |
-| `level`      | int               | Heading level (number of asterisks)                                      |
-| `todos`      | list[str] \| None | TODO keyword, or None                                                    |
-| `priority`   | str \| None       | Priority letter (`A`, `B`, `C`), or None                                 |
-| `tags`       | list[str]         | Tags, may be empty list                                                  |
-| `planning`   | str \| None       | Raw planning line string, or None if absent                              |
-| `properties` | dict[str,str]     | All PROPERTIES drawer entries except CUSTOM_ID                           |
-| `timestamp`  | str \| None       | Raw timestamp line string, or None if absent                             |
-| `line`       | int               | 1-based line number of the heading line                                  |
-| `end_line`   | int               | 1-based line number of the next heading at any level, or end-of-file + 1 |
+| Key          | Type          | Description                                                              |
+|--------------|---------------|--------------------------------------------------------------------------|
+| `id`         | str           | CUSTOM_ID                                                                |
+| `title`      | str           | Heading text (ITEM), no stars/keyword/priority/tags                      |
+| `level`      | int           | Heading level (number of asterisks)                                      |
+| `todo`       | str           | TODO keyword, or ""                                                      |
+| `priority`   | str           | Priority letter (`A`, `B`, `C`), or ""                                   |
+| `tags`       | list[str]     | Tags, may be empty list                                                  |
+| `planning`   | str           | Raw planning line string, or "" if absent                                |
+| `properties` | dict[str,str] | All PROPERTIES drawer entries except CUSTOM_ID                           |
+| `timestamp`  | str           | Raw timestamp line string, or "" if absent                               |
+| `line`       | int           | 1-based line number of the heading line (hint only)                      |
+| `body_line`  | int           | 0-based Python slice index of the first body line                        |
+| `end_line`   | int           | 0-based Python slice index of the next heading, or `len(lines)`          |
 
 **Filters:**
-- `todos` — if supplied, return only headings with one of these exact TODO
-  keywords. Pass `{""}` to return only headings with no TODO keyword.
-- `tags` — if supplied, return only headings that include one of these exact tags.
-- `priority` — a list of letters (or a space) as a string: "AB". If supplied,
+- `todo_filter` — if supplied, return only headings with one of these exact TODO
+  keywords. Use `[""]` to return only headings with no TODO keyword.
+- `tag_filter` — if supplied, return only headings that include one of these exact tags.
+- `priority_filter` — a list of letters (or a space) as a string: "AB". If supplied,
   return only headings with one of these priority letters (e.g., `"A"`).
   - If None or "", do not filter by priority.
   - If " ", return only headings with no priority.
@@ -222,6 +227,13 @@ all supplied filters (filters are ANDed).
 **Error:** Raises `FileNotFoundError` if the file does not exist.
 Raises `OrgParseError` if a heading's PROPERTIES drawer is malformed
 in a way that prevents safe editing.
+Raises `DuplicateIdError` if two headings in the file share the same CUSTOM_ID 
+
+**DuplicateIdError:**
+
+ Only list_headings detects DuplicateIdError. Claude is expected to
+ use this function first. The module docstring should advise Claude to
+ use list_headings first to ensure that all headings have unique ids.
 
 ---
 
@@ -260,8 +272,7 @@ return value, plus:
 | Key     | Type | Description                                                       |
 |---------|------|-------------------------------------------------------------------|
 | `notes` | str  | All raw note lines including timestamps and multi-line note text. |
-| `body`  | str  | Body text from end of PROPERTIES drawer                           |
-|         |      | (or planning line, or heading line) to `end_line`, exclusive.     |
+| `body`  | str  | Body text from `body_line` to `end_line`, exclusive.              |
 |         |      | Subject to `body_limit`. May be empty.                            |
 
 **Error:** Raises `FileNotFoundError` if the file does not exist.
@@ -307,10 +318,19 @@ heading record (same structure as `get_heading` return value, without
 |                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
 | `note`              | str           | Text of a log note to insert. "" is a ValueError                      |
 |                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
-| 'timestamp'         | str           | active timestamp                                                      |
+| `timestamp`         | str           | active timestamp. "text" replaces it. "" removes it.                  |
+|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
 
 There is no way to remove an existing note, only insert a new one
 above the others, if any.
+
+**Tag add and remove behavior:**
+
+Claude may need to iterate over a set of headings and add or remove
+tags from all of them, whether or not they already have those tags.
+
+- Adding a tag that already exists is silently ignored.
+- Removing a tag that does not exist is silently ignored.
 
 **Automatic CLOSED behavior:**
 
@@ -358,12 +378,14 @@ Multi-line notes: each continuation line is indented two spaces.
   individual `:KEY: VALUE` lines only.
 - Notes are inserted after the PROPERTIES drawer. Older notes are not
   touched.
-- The timestamp line is changed only when 'timestamp' in 'changes' modifies it.
+- The timestamp line is changed only when `timestamp` in `changes` modifies it.
 - Body lines are not touched.
 
 **Error:** Raises `HeadingNotFoundError` if no heading with `id`
 exists. Raises `FileNotFoundError` if the file does not exist.
 Raises ValueError for nonsense values (see above) with a usage hint message.
+Raises ValueError if CUSTOM_ID is a key in `properties_set` or
+`properties_remove` dicts.
 
 ---
 
@@ -401,7 +423,7 @@ All keys are optional.
 | `tags`       | list[str]     | Initial tags                                                                |
 | `planning`   | str           | Initial planning line raw string, appended after the heading line           |
 | `properties` | dict[str,str] | Additional properties (CUSTOM_ID is excluded; it is assigned by the module) |
-| 'timestamp'  | str           | Active timestamp string, appended after the PROPERTIES drawer.              |
+| `timestamp`  | str           | Active timestamp string, appended after the PROPERTIES drawer.              |
 | `body`       | str           | Initial body text appended after the timestamp line or PROPERTIES drawer.   |
 
 Absent key, key=None, and key="" --> do not write the data.
@@ -413,6 +435,9 @@ metadata record (same structure as `get_heading`, without `body` or `notes`).
 
 **Error:** Raises `HeadingNotFoundError` if `parent_id` is supplied
 but not found. Raises `FileNotFoundError` if the file does not exist.
+Does not raise `DuplicateIdError` because the id_generator will
+resolve duplicates by adding '-2', '-3'. Raises ValueError if
+CUSTOM_ID is a key in `properties` dict.
 
 ---
 
@@ -422,11 +447,14 @@ but not found. Raises `FileNotFoundError` if the file does not exist.
 def list_tags(file: str) -> list[str]
 ```
 
-**Effect:** Returns the sorted list of tags used in the file. Sources,
-in priority order:
+**Effect:** Returns the sorted list of all tags used in the file,
+as the union of:
 
-1. Tags declared in a `#+TAGS:` file-level keyword line.
-2. Tags actually present on heading lines (union of all headings).
+1. Tags declared in a `#+TAGS:` file-level keyword
+   line. (e.g., `#+tags: tag1 tag2`)
+2. Tags actually present on heading lines.
+
+Tags used on headings but not declared in `#+TAGS:` are included.
 
 Does not modify the file.
 
@@ -449,16 +477,15 @@ def list_todos(file: str) -> dict
 }
 ```
 
-Sources, in priority order:
+The function scans for a "#+TODO:" (or "#+todo:") line located before
+the first heading in the file. Example:
 
-1. `#+TODO:` file-level keyword line (e.g., `#+TODO: TODO WAIT HOLD | DEAD DONE`).
-2. TODO keywords actually present on heading lines.
+``` org
+#+TODO: TODO WAIT HOLD | DEAD DONE
+```
 
-Without a `#+TODO:` line to define "active" and "done", "DONE" is
-always "done" type. TODO keywords on appearing on headings where the
-planning line contains "CLOSED:" are also "done" type.
-
-Default when no source is available: `{"active": ["TODO"], "done": ["DONE"]}`.
+If no `#+TODO:` line is found, returns the default:
+`{"active": ["TODO"], "done": ["DONE"]}`.
 
 Does not modify the file.
 
@@ -597,23 +624,13 @@ individual lines.
 Where `TODO` is replaced at runtime with the pipe-separated list of
 known TODO keywords from `list_todos` for that file.
 
-Q: How to parse headings initially when scanning for TODO keywords
-used in the file? -- Daniel Birket
-
-**Planning line** — one of these four patterns (matched in order):
-
-```
-^\s*<\d{4}-\d{2}-\d{2}[^>]*>\s*$                        (bare timestamp)
-^\s*SCHEDULED:\s*<[^>]+>\s*$                              (scheduled)
-^\s*DEADLINE:\s*<[^>]+>\s*$                               (deadline)
-^\s*CLOSED:\s*\[[^\]]+\]\s*$                              (closed)
-```
+**Planning line** — The planning line, if it exists, is directly after
+the heading line and contains on or more of ["DEADLINE:",
+"SCHEDULED:", "CLOSED:"]. If the line after the headline does not
+contain any of these strings, there is no planning line.
 
 The module stores and returns the matched line as a raw string. It
 does not parse out the timestamp components.
-
-Q: How to parse a planning line that has more than one of these
-entries? -- Daniel Birket
 
 **PROPERTIES drawer:**
 
@@ -679,6 +696,10 @@ memory is ok.) and a " \\" hard-wrap ending.
 
 ### Timestamp Line
 
+```
+^\s*<\d{4}-\d{2}-\d{2}[^>]*>\s*$
+```
+
 In org-mode, an active timestamp anywhere in the body will set the
 date of the entry in the agenda. For simplicity, we will restrict the
 timestamp to the first line below the notes block, on a line by
@@ -693,12 +714,12 @@ compatible with this module.
 | `FileNotFoundError`    | File path does not exist                                                  |
 | `HeadingNotFoundError` | CUSTOM_ID not found in file                                               |
 | `OrgParseError`        | Malformed PROPERTIES drawer or planning line that would be unsafe to edit |
-| `DuplicateIdError`     | Two headings in the file share the same CUSTOM_ID                         |
+| `DuplicateIdError`     | Two headings in the file share the same CUSTOM_ID (list_headings)         |
 
 ## 9. Return Value Conventions
 
 - `planning` is returned as the raw planning line string (e.g.,
-  `"SCHEDULED: <2026-05-01 Fri>"`) or `None`. Timestamps within it
+  `"SCHEDULED: <2026-05-01 Fri>"`) or "". Timestamps within it
   are not parsed.
 - `properties` in returned dicts includes all PROPERTIES drawer entries
   except `CUSTOM_ID`, which is promoted to the top-level `id` field.
@@ -706,9 +727,12 @@ compatible with this module.
   `["arb", "legal"]`, not `[":arb:", ":legal:"]`).
 - Priority is returned as a single uppercase letter (e.g., `"A"`),
   not the full `[#A]` syntax.
-- `line` and `end_line` are 1-based. `end_line` is the line number of
-  the next heading at any level, or `len(lines) + 1` if none exists.
-  The body slice is `lines[line:end_line-1]` (0-indexed).
+- `line` is 1-based (human-readable hint only; pass back as `line_hint`).
+  `body_line` and `end_line` are 0-based Python slice indices. `body_line`
+  is the first line of the body, after the (required) PROPERTIES drawer,
+  optional notes block, and optional timestamp line. `end_line` is the
+  index of the next heading, or `len(lines)` if none exists. The body
+  slice is simply `lines[body_line:end_line]`.
 
 ## 10. Usage Example (Claude Cowork context)
 
@@ -716,7 +740,7 @@ compatible with this module.
 import org
 
 # List all open issues
-issues = org.list_headings("hoa/issues.org", todo="TODO")
+issues = org.list_headings("hoa/issues.org", todo_filter=["TODO"])
 
 # Get one issue by ID
 issue = org.get_heading("hoa/issues.org", "fix-fence-covenant")
@@ -728,8 +752,8 @@ org.update_heading("hoa/issues.org", "fix-fence-covenant", {
 })
 
 # Add a new issue with a deadline
-org.add_heading("hoa/issues.org", {
-    "title": "Repaint pool gate",
+org.add_heading("hoa/issues.org",
+    "Repaint pool gate", {
     "todo": "TODO",
     "priority": "B",
     "tags": ["maintenance"],
@@ -751,7 +775,7 @@ org.add_heading("hoa/issues.org", {
    (section boundary). Callers use the `level` field to reason about
    parent/child relationships. *(Resolved.)*
 
-4. **`list_headings` filter for no-TODO:** Passing `todo=""` returns
+4. **`list_headings` filter for no-TODO:** Passing `todo_filter=[""]` returns
    headings with no TODO keyword. Confirm this is preferred over a
    separate `has_todo=False` parameter.
 
