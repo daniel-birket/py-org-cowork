@@ -33,8 +33,9 @@ single file `org.py`.
 7. ID-generation helpers (prefixed `_`)
 8. Timestamp helpers (prefixed `_`)
 9. Editing helpers (prefixed `_`)
-10. Public functions (`list_headings`, `get_heading`, `update_heading`,
-    `add_heading`, `list_tags`, `list_todos`, `make_planning`)
+10. Public functions (`list_headings`, `list_titles`, `get_heading`,
+    `get_text`, `update_heading`, `add_heading`, `list_tags`,
+    `list_todos`, `make_planning`)
 
 All names prefixed with `_` are private implementation details.
 
@@ -63,12 +64,13 @@ changes after any call.
 
 TYPICAL WORKFLOW
 ----------------
-1. Call list_headings() first.  It assigns CUSTOM_IDs to every heading
-   that lacks one, so subsequent calls can target headings by stable ID.
+1. Call list_headings() or list_titles() first.  It assigns
+   CUSTOM_IDs to every heading that lacks one, so subsequent calls can
+   target headings by stable ID.
    It also detects duplicate IDs (DuplicateIdError) before you proceed.
 
 2. Use get_heading() to read one heading's full record including notes
-   and body preview.
+   and body preview.  Or use get_text() to get only notes and body text.
 
 3. Use update_heading() to change TODO state, priority, tags, planning,
    properties, or to append a log note.  Passing todo= to a done-state
@@ -145,13 +147,13 @@ class DuplicateIdError(Exception):
 
 **Error message templates** (use f-strings at raise sites):
 
-| Exception              | Message template |
-|------------------------|-----------------|
-| `HeadingNotFoundError` | `f"No heading with CUSTOM_ID '{id}' found in '{file}'"` |
-| `OrgParseError`        | `f"Malformed :PROPERTIES: drawer starting at line {n} in '{file}': {detail}"` |
-| `DuplicateIdError`     | `f"Duplicate CUSTOM_ID '{id}' at lines {line1} and {line2} in '{file}'"` |
-| `ValueError` (changes) | see §11.3 |
-| `ValueError` (make_planning) | see §11.7 |
+| Exception                    | Message template                                                              |
+|------------------------------|-------------------------------------------------------------------------------|
+| `HeadingNotFoundError`       | `f"No heading with CUSTOM_ID '{id}' found in '{file}'"`                       |
+| `OrgParseError`              | `f"Malformed :PROPERTIES: drawer starting at line {n} in '{file}': {detail}"` |
+| `DuplicateIdError`           | `f"Duplicate CUSTOM_ID '{id}' at lines {line1} and {line2} in '{file}'"`      |
+| `ValueError` (changes)       | see §11.3                                                                     |
+| `ValueError` (make_planning) | see §11.7                                                                     |
 
 ---
 
@@ -207,7 +209,8 @@ class _HeadingBlock:
 ## 7. Public Return Dict
 
 Every public function returns dicts with this shape (referred to as
-`HeadingDict` below).  `get_heading` adds `notes` and `body`.
+`HeadingDict` below).  `get_heading` and `get_text` add `notes` and
+`body`; `list_titles` returns only `id` and `title`.
 
 ```python
 {
@@ -223,15 +226,15 @@ Every public function returns dicts with this shape (referred to as
     "line":       int,          # 1-based heading line (hint only)
     "body_line":  int,          # 0-based slice start of body
     "end_line":   int,          # 0-based slice end (exclusive)
-    # get_heading only:
-    "notes":      str,          # raw note lines joined with "\n", or ""
-    "body":       str,          # body text, subject to body_limit
+    # get_heading and get_text only:
+    "notes":      str,          # raw note lines joined with "\n", or "", subject to notes_limit
+    "body":       str,          # raw body text lines joined with "\n", or "", subject to body_limit
 }
 ```
 
-`_block_to_dict(block, lines)` converts a `_HeadingBlock` to this
-dict.  The `notes` value is `"\n".join(lines[block.notes_start:block.notes_end])`
-(empty string when `notes_start is None`).
+`_block_to_dict(block, lines, include_notes, notes_limit, body_limit)`
+converts a `_HeadingBlock` to this dict.  Notes and body are produced
+via `_apply_text_limit` (§8.11) with their respective limits.
 
 ---
 
@@ -463,17 +466,49 @@ def _block_to_dict(
     block: _HeadingBlock,
     lines: list[str],
     include_notes: bool = False,
+    notes_limit: int | None = 300,
     body_limit: int | None = 300,
 ) -> dict
 ```
 
 Builds the public `HeadingDict` from a `_HeadingBlock`.  When
 `include_notes` is True, adds the `"notes"` key.  When not building
-for `get_heading`, omits `"notes"` and `"body"` keys.
+for `get_heading` or `get_text`, omits `"notes"` and `"body"` keys.
 
-Body text: `"".join(lines[block.body_start:block.end_idx])`.
-Apply `body_limit` as a character count truncation (no word break
-attempt).
+Body text: slice `lines[block.body_start:block.end_idx]`, then apply
+`body_limit` via `_apply_text_limit`.
+
+Notes text: slice `lines[block.notes_start:block.notes_end]` (empty
+list when `notes_start is None`), then apply `notes_limit` via
+`_apply_text_limit`.
+
+### 8.11 `_apply_text_limit`
+
+```python
+def _apply_text_limit(lines_slice: list[str], limit: int | None) -> str:
+```
+
+Joins lines with line-complete truncation. Used for both `notes` and
+`body`.
+
+```python
+if limit == 0:
+    return ""
+if limit is None:
+    return "".join(lines_slice)
+result = []
+total = 0
+for line in lines_slice:
+    result.append(line)
+    total += len(line)
+    if total >= limit:
+        break
+return "".join(result)
+```
+
+Lines are never split. The result may exceed `limit` by up to one
+line's length. This is intentional: a truncated line is harder to
+reason about than a slightly-over-limit complete line.
 
 ---
 
@@ -777,13 +812,52 @@ def list_headings(
      priority, which org-mode sorts as B/Normal)
 5. Return `[_block_to_dict(b, lines) for b in matching_blocks]`
 
-### 12.2 `get_heading`
+### 12.2 `list_titles`
+
+```python
+def list_titles(
+    file: str,
+    todo_filter: list[str] | None = None,
+    tag_filter: list[str] | None = None,
+    priority_filter: str | None = None,
+    id_generator: callable | None = None,
+) -> list[dict]:
+    """Return id+title pairs for matching headings.
+
+    Lightweight alternative to list_headings for browsing workflows.
+    Delegates to list_headings internally; has the same side effect of
+    assigning missing CUSTOM_IDs and writing the file if any were added.
+
+    Args:
+        file, todo_filter, tag_filter, priority_filter, id_generator:
+            Same as list_headings.
+
+    Returns:
+        List of {"id": str, "title": str} dicts, one per matching
+        heading.
+
+    Raises:
+        FileNotFoundError, OrgParseError, DuplicateIdError: same as
+        list_headings.
+    """
+```
+
+**Algorithm:** call `list_headings` with all arguments, return:
+
+```python
+[{"id": d["id"], "title": d["title"]} for d in results]
+```
+
+---
+
+### 12.3 `get_heading`
 
 ```python
 def get_heading(
     file: str,
     id: str,
     line_hint: int | None = None,
+    notes_limit: int | None = 300,
     body_limit: int | None = 300,
 ) -> dict | None:
     """Return the full record for one heading, or None if not found.
@@ -796,9 +870,12 @@ def get_heading(
         line_hint: Optional 1-based line number from a prior
             list_headings call.  Used to speed up lookup; verified
             before use.  Pass None to always scan.
-        body_limit: Maximum characters of body text to return.
-            0 returns empty string.  None returns full body.
-            Default: 300.
+        notes_limit: Maximum characters of notes text to return
+            (line-complete: complete lines until total >= limit).
+            0 returns "".  None returns full notes.  Default: 300.
+        body_limit: Maximum characters of body text to return
+            (line-complete, same convention as notes_limit).
+            0 returns "".  None returns full body.  Default: 300.
 
     Returns:
         HeadingDict with 'notes' and 'body' keys added, or None if
@@ -810,7 +887,48 @@ def get_heading(
     """
 ```
 
-### 12.3 `update_heading`
+### 12.4 `get_text`
+
+```python
+def get_text(
+    file: str,
+    id: str,
+    line_hint: int | None = None,
+    notes_limit: int | None = 300,
+    body_limit: int | None = 300,
+) -> dict | None:
+    """Return only notes and body for one heading.  Does not modify the file.
+
+    Use after list_headings when you already have metadata and only need
+    text, or after list_titles when metadata is not needed at all.
+
+    Args:
+        file: Path to the org file.
+        id: CUSTOM_ID of the heading.
+        line_hint: Optional 1-based line number hint (see get_heading).
+        notes_limit: Maximum characters of notes (line-complete).
+            0 returns "".  None returns full notes.  Default: 300.
+        body_limit: Maximum characters of body (line-complete).
+            0 returns "".  None returns full body.  Default: 300.
+
+    Returns:
+        {"notes": str, "body": str}, or None if CUSTOM_ID not found.
+
+    Raises:
+        FileNotFoundError: file does not exist.
+        OrgParseError: malformed PROPERTIES drawer.
+    """
+```
+
+**Algorithm:** read and parse file, find block via `_find_in_blocks`.
+If not found, return `None`.  Otherwise call `_block_to_dict` with
+`include_notes=True`, `notes_limit=notes_limit`,
+`body_limit=body_limit`, then return only the `"notes"` and `"body"`
+keys from the result.
+
+---
+
+### 12.5 `update_heading`
 
 ```python
 def update_heading(
@@ -894,7 +1012,7 @@ def update_heading(
 9. Apply timestamp change if `changes["timestamp"]` provided.
 10. Write file atomically.  Return updated dict.
 
-### 12.4 `add_heading`
+### 12.6 `add_heading`
 
 ```python
 def add_heading(
@@ -979,7 +1097,7 @@ def add_heading(
 
 The PROPERTIES drawer is always written (CUSTOM_ID is always set).
 
-### 12.5 `list_tags`
+### 12.7 `list_tags`
 
 ```python
 def list_tags(file: str) -> list[str]:
@@ -1010,7 +1128,7 @@ _TAGS_RE = re.compile(r'^#\+TAGS?:\s*(.+)$', re.IGNORECASE)
 
 Tags in `#+TAGS:` are space-separated.  Strip each token.
 
-### 12.6 `list_todos`
+### 12.8 `list_todos`
 
 ```python
 def list_todos(file: str) -> dict:
@@ -1036,7 +1154,7 @@ def list_todos(file: str) -> dict:
 
 Delegates to `_read_file` + `_parse_todos`.
 
-### 12.7 `make_planning`
+### 12.9 `make_planning`
 
 ```python
 def make_planning(

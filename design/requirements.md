@@ -242,13 +242,45 @@ list_headings first to ensure that all headings have unique ids.
 
 ------------------------------------------------------------------------
 
-### 5.2. get_heading
+### 5.2. list_titles
+
+``` python
+def list_titles(
+    file: str,
+    todo_filter: list[str] | None = None,
+    tag_filter: list[str] | None = None,
+    priority_filter: str | None = None,
+    id_generator: callable | None = None,
+) -> list[dict]
+```
+
+**Effect:** Returns a `[{"id": str, "title": str}]` list for headings
+matching the supplied filters. Calls `list_headings` internally; has the
+same side effect of assigning missing CUSTOM_IDs and writing the file if
+any were added.
+
+Use `list_titles` when browsing to identify a heading before fetching its
+full record. Lower token cost than `list_headings`.
+
+**Returns:** A list of dicts, one per matching heading:
+
+| Key     | Type | Description                                         |
+|---------|------|-----------------------------------------------------|
+| `id`    | str  | CUSTOM_ID                                           |
+| `title` | str  | Heading text (ITEM), no stars/keyword/priority/tags |
+
+**Filters, errors:** Same as `list_headings` (§5.1).
+
+------------------------------------------------------------------------
+
+### 5.3. get_heading
 
 ``` python
 def get_heading(
     file: str,
     id: str,
     line_hint: int | None = None,
+    notes_limit: int | None = 300,
     body_limit: int | None = 300,
 ) -> dict | None
 ```
@@ -260,25 +292,28 @@ given CUSTOM_ID, or `None` if not found. Does not modify the file.
 verifies the CUSTOM_ID matches. Falls back to a full file scan if the
 hint is wrong (heading has moved).
 
-**`body_limit`** controls how much body text is returned:
+**`notes_limit`** and **`body_limit`** control how much text is returned.
+Both use the same line-complete convention:
 
   Value             Behavior
-  ----------------- ----------------------------------------------
-  `300` (default)   First 300 characters of body text
-  `0`               `body` key is `""` --- no body text returned
-  `None`            Full body text, no limit
+  ----------------- --------------------------------------------------------
+  `300` (default)   Complete lines are returned until the running character
+                    count reaches or exceeds 300. Result may exceed the
+                    limit by up to one line's length.
+  `0`               Returns `""` — no text returned.
+  `None`            Full text, no limit.
 
-Truncation is on a character boundary; no attempt is made to break at a
-word or line boundary.
+Lines are never truncated mid-line. Character limits control token
+consumption better than line counts because line lengths vary.
 
 **Returns:** Same dict structure as each element of `list_headings`
 return value, plus:
 
-| Key     | Type | Description                                                       |
-|---------|------|-------------------------------------------------------------------|
-| `notes` | str  | All raw note lines including timestamps and multi-line note text. |
-| `body`  | str  | Body text from `body_line` to `end_line`, exclusive.              |
-|         |      | Subject to `body_limit`. May be empty.                            |
+| Key     | Type | Description                                                            |
+|---------|------|------------------------------------------------------------------------|
+| `notes` | str  | Raw note lines joined with `"\n"`. Subject to `notes_limit`.           |
+| `body`  | str  | Raw Body text lines joined with `"\n"` from `body_line` to `end_line`. |
+|         |      | Subject to `body_limit`. May be empty.                                 |
 
 **Error:**
 
@@ -286,7 +321,46 @@ return value, plus:
 
 ------------------------------------------------------------------------
 
-### 5.3. update_heading
+### 5.4. get_text
+
+``` python
+def get_text(
+    file: str,
+    id: str,
+    line_hint: int | None = None,
+    notes_limit: int | None = 300,
+    body_limit: int | None = 300,
+) -> dict | None
+```
+
+**Effect:** Returns only the `notes` and `body` fields for one heading.
+Does not modify the file.
+
+Use `get_text` after `list_headings` when you already have heading
+metadata and only need the text content, or after `list_titles` when
+metadata is not needed at all.
+
+**`notes_limit` and `body_limit`:** Same line-complete convention as
+`get_heading` (§5.3).
+
+**Returns:**
+
+| Key     | Type | Description                                                            |
+|---------|------|------------------------------------------------------------------------|
+| `notes` | str  | Raw note lines joined with `"\n"`. Subject to `notes_limit`.           |
+| `body`  | str  | Raw Body text lines joined with `"\n"` from `body_line` to `end_line`. |
+|         |      | Subject to `body_limit`. May be empty.                                 |
+
+Returns `None` if no heading with `id` exists in the file.
+
+**Error:**
+
+- Raises `FileNotFoundError` if the file does not exist.
+- Raises `OrgParseError` if a PROPERTIES drawer is malformed.
+
+------------------------------------------------------------------------
+
+### 5.5. update_heading
 
 ``` python
 def update_heading(
@@ -330,6 +404,8 @@ heading record (same structure as `get_heading` return value, without
 
 There is no way to remove an existing note, only insert a new one above
 the others, if any.
+
+There is no function to add or update body text.
 
 **Tag add and remove behavior:**
 
@@ -402,7 +478,7 @@ Multi-line notes: each continuation line is indented two spaces.
 
 ------------------------------------------------------------------------
 
-### 5.4. add_heading
+### 5.6. add_heading
 
 ``` python
 def add_heading(
@@ -456,7 +532,7 @@ drawer, and optional body. Returns the new heading's metadata record
 
 ------------------------------------------------------------------------
 
-### 5.5. list_tags
+### 5.7. list_tags
 
 ``` python
 def list_tags(file: str) -> list[str]
@@ -475,7 +551,7 @@ Does not modify the file.
 
 ------------------------------------------------------------------------
 
-### 5.6. list_todos
+### 5.8. list_todos
 
 ``` python
 def list_todos(file: str) -> dict
@@ -506,7 +582,7 @@ Does not modify the file.
 
 ------------------------------------------------------------------------
 
-### 5.7. make_planning
+### 5.9. make_planning
 
 ``` python
 def make_planning(
@@ -744,6 +820,10 @@ module.
   `["arb", "legal"]`, not `[":arb:", ":legal:"]`).
 - Priority is returned as a single uppercase letter (e.g., `"A"`), not
   the full `[#A]` syntax.
+- `notes` and `body` are returned as complete lines joined with `"\n"`,
+  subject to `notes_limit` and `body_limit` respectively. Lines are
+  never truncated mid-line; the result may exceed the limit by up to one
+  average line length. This is the same convention for both fields.
 - `line` is 1-based (human-readable hint only; pass back as
   `line_hint`). `body_line` and `end_line` are 0-based Python slice
   indices. `body_line` is the first line of the body, after the
