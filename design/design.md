@@ -54,7 +54,7 @@ org-mode files without a full parser. Scope is limited to the
 structured elements adjacent to headings: TODO keyword, priority,
 tags, planning line, PROPERTIES drawer, log notes, and timestamp line.
 Body text between headings is left to the caller (use Read/Edit with
-the body_line/end_line slice).
+the body_line0/end_line0 slice).
 
 GUIDING RULE
 ------------
@@ -94,9 +94,9 @@ TYPICAL WORKFLOW
 IDENTITY
 --------
 CUSTOM_ID (stored in each heading's PROPERTIES drawer) is the stable
-key.  Line numbers returned in 'line', 'body_line', 'end_line' are
-hints valid only until the next write.  Pass 'line' back as
-line_hint= to speed up lookups; the module verifies it before use.
+key.  Line numbers returned in 'head_line0', 'body_line0', 'end_line0'
+are 0-based indices valid until the next write.  Use body_line0 and
+end_line0 as offset/limit for the Read tool to read body text directly.
 
 EXCEPTIONS
 ----------
@@ -223,16 +223,16 @@ Every public function returns dicts with this shape (referred to as
     "planning":   str,          # raw planning line string or ""
     "properties": dict[str,str],# PROPERTIES entries, CUSTOM_ID excluded
     "timestamp":  str,          # raw timestamp line string or ""
-    "line":       int,          # 1-based heading line (hint only)
-    "body_line":  int,          # 0-based slice start of body
-    "end_line":   int,          # 0-based slice end (exclusive)
+    "head_line0": int,          # 0-based index of heading line
+    "body_line0": int,          # 0-based index of first body line
+    "end_line0":  int,          # 0-based index of next heading (exclusive)
     # get_heading and get_text only:
     "notes":      str,          # raw note lines joined with "\n", or "", subject to notes_limit
     "body":       str,          # raw body text lines joined with "\n", or "", subject to body_limit
 }
 ```
 
-`_block_to_dict(block, lines, include_notes, notes_limit, body_limit)`
+`_block_to_dict(block, lines, include_text, notes_limit, body_limit)`
 converts a `_HeadingBlock` to this dict.  Notes and body are produced
 via `_apply_text_limit` (§8.11) with their respective limits.
 
@@ -450,14 +450,12 @@ def _next_heading_idx(lines: list[str], start: int) -> int:
 def _find_in_blocks(
     blocks: list[_HeadingBlock],
     id: str,
-    line_hint: int | None,
 ) -> _HeadingBlock | None
 ```
 
-If `line_hint` is provided (1-based), first check if any block has
-`heading_idx == line_hint - 1` and `custom_id == id`.  If found,
-return it immediately.  Otherwise scan `blocks` linearly for
-`custom_id == id`.  Returns `None` if not found.
+Scans `blocks` linearly for `custom_id == id`.  Returns `None` if not
+found.  Linear scan is sufficient: issue files have fewer than 100
+headings and a full parse already costs more than the scan.
 
 ### 8.10 `_block_to_dict`
 
@@ -465,15 +463,15 @@ return it immediately.  Otherwise scan `blocks` linearly for
 def _block_to_dict(
     block: _HeadingBlock,
     lines: list[str],
-    include_notes: bool = False,
+    include_text: bool = False,
     notes_limit: int | None = 300,
     body_limit: int | None = 300,
 ) -> dict
 ```
 
 Builds the public `HeadingDict` from a `_HeadingBlock`.  When
-`include_notes` is True, adds the `"notes"` key.  When not building
-for `get_heading` or `get_text`, omits `"notes"` and `"body"` keys.
+`include_text` is True, adds the `"notes"` and `"body"` keys.  When
+False (default), omits both.
 
 Body text: slice `lines[block.body_start:block.end_idx]`, then apply
 `body_limit` via `_apply_text_limit`.
@@ -679,9 +677,8 @@ Algorithm:
    remains.
 6. Splice the new drawer lines in place of the old ones.
 
-**Rule:** property order is: CUSTOM_ID first, then remaining keys in
-their original order (preserving user-defined order), then any newly
-added keys appended.
+**Rule:** CUSTOM_ID is always written first.  Remaining properties are
+unordered; dict insertion order is used but not guaranteed to callers.
 
 ### 11.3 `_insert_note`
 
@@ -856,7 +853,6 @@ def list_titles(
 def get_heading(
     file: str,
     id: str,
-    line_hint: int | None = None,
     notes_limit: int | None = 300,
     body_limit: int | None = 300,
 ) -> dict | None:
@@ -867,9 +863,6 @@ def get_heading(
     Args:
         file: Path to the org file.
         id: CUSTOM_ID of the heading to retrieve.
-        line_hint: Optional 1-based line number from a prior
-            list_headings call.  Used to speed up lookup; verified
-            before use.  Pass None to always scan.
         notes_limit: Maximum characters of notes text to return
             (line-complete: complete lines until total >= limit).
             0 returns "".  None returns full notes.  Default: 300.
@@ -893,7 +886,6 @@ def get_heading(
 def get_text(
     file: str,
     id: str,
-    line_hint: int | None = None,
     notes_limit: int | None = 300,
     body_limit: int | None = 300,
 ) -> dict | None:
@@ -905,7 +897,6 @@ def get_text(
     Args:
         file: Path to the org file.
         id: CUSTOM_ID of the heading.
-        line_hint: Optional 1-based line number hint (see get_heading).
         notes_limit: Maximum characters of notes (line-complete).
             0 returns "".  None returns full notes.  Default: 300.
         body_limit: Maximum characters of body (line-complete).
@@ -922,7 +913,7 @@ def get_text(
 
 **Algorithm:** read and parse file, find block via `_find_in_blocks`.
 If not found, return `None`.  Otherwise call `_block_to_dict` with
-`include_notes=True`, `notes_limit=notes_limit`,
+`include_text=True`, `notes_limit=notes_limit`,
 `body_limit=body_limit`, then return only the `"notes"` and `"body"`
 keys from the result.
 
@@ -935,7 +926,6 @@ def update_heading(
     file: str,
     id: str,
     changes: dict,
-    line_hint: int | None = None,
     author: str = "",
 ) -> dict:
     """Apply changes to a heading's metadata.  Returns the updated record.
@@ -959,14 +949,16 @@ def update_heading(
             title           str | None      Replace heading title text
             tags_add        list[str]       Tags to add (idempotent)
             tags_remove     list[str]       Tags to remove (idempotent)
-            planning        str | None      Replace entire planning line
-                                            ("" removes it)
+            planning        str | None      Replace SCHEDULED/DEADLINE
+                                            components of the planning line.
+                                            May not contain CLOSED: — that
+                                            is managed automatically.
+                                            ("" removes SCHEDULED/DEADLINE)
             properties_set  dict[str,str]   Properties to add/update
             properties_remove list[str]     Property keys to remove
             note            str | None      Text of note to insert
             timestamp       str | None      Active timestamp line ("" removes)
 
-        line_hint: Optional 1-based line number hint (see get_heading).
         author: Name to use in log notes (e.g., "Claude" or the user's
             name from memory).  Required when changes["note"] is
             present; raises ValueError otherwise.
@@ -991,6 +983,8 @@ def update_heading(
         "CUSTOM_ID cannot be removed via properties_remove"
         "priority must be a single uppercase letter or ''; got '{v}'"
         "author is required when 'note' is provided"
+        "planning may not contain CLOSED: — it is managed automatically;
+         use todo= to transition to a done state"
     """
 ```
 
@@ -1123,7 +1117,7 @@ as `_parse_todos`).  Then collect tags from all `_HeadingBlock.tags`
 lists.  Union, sort.
 
 ```python
-_TAGS_RE = re.compile(r'^#\+TAGS?:\s*(.+)$', re.IGNORECASE)
+_TAGS_RE = re.compile(r'^#\+TAGS:\s*(.+)$', re.IGNORECASE)
 ```
 
 Tags in `#+TAGS:` are space-separated.  Strip each token.
@@ -1275,6 +1269,9 @@ Raises `ValueError` for any of:
   `f"priority must be a single uppercase letter or ''; got '{priority}'"`
 - `"note" in changes and changes["note"] is not None and not author`:
   `"author is required when 'note' is provided"`
+- `planning := changes.get("planning")` is not None and
+  `"CLOSED:" in planning.upper()`:
+  `"planning may not contain CLOSED: — it is managed automatically; use todo= to transition to a done state"`
 
 ### `_validate_date(date: str, param: str) -> None`
 
@@ -1306,10 +1303,18 @@ prevents the "missing ID" case entirely for newly created headings.
 
 ### Why `_parse_file` is always called (no partial parse)
 
-Org files in this use case are typically < 500 lines.  A full parse
-takes < 1ms.  The line_hint optimization benefits `_find_in_blocks`
-(avoid scanning the list), not `_parse_file` itself.  Attempting a
-partial parse would add complexity for negligible gain.
+Org files in this use case are typically < 500 lines with fewer than
+100 headings.  A full parse takes < 1ms.  A linear scan of the block
+list is equally fast.  Attempting a partial parse or hint-based
+shortcut would add complexity for negligible gain.
+
+### Why `planning` may not contain `CLOSED:`
+
+`CLOSED:` timestamps are managed automatically when `todo` transitions
+to or from a done state, mirroring how Emacs org-mode itself manages
+them.  Allowing callers to write `CLOSED:` directly would require
+merging two sources of truth for the same planning component.  Keeping
+`CLOSED:` under the module's sole control eliminates that complexity.
 
 ### Notes detection boundary
 

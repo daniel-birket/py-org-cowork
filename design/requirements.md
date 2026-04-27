@@ -208,9 +208,9 @@ all supplied filters (filters are ANDed).
 | `planning`   | str           | Raw planning line string, or "" if absent                                |
 | `properties` | dict[str,str] | All PROPERTIES drawer entries except CUSTOM_ID                           |
 | `timestamp`  | str           | Raw timestamp line string, or "" if absent                               |
-| `line`       | int           | 1-based line number of the heading line (hint only)                      |
-| `body_line`  | int           | 0-based Python slice index of the first body line                        |
-| `end_line`   | int           | 0-based Python slice index of the next heading, or `len(lines)`          |
+| `head_line0` | int           | 0-based index of the heading line                                        |
+| `body_line0` | int           | 0-based index of the first body line                                     |
+| `end_line0`  | int           | 0-based index of the next heading, or `len(lines)`                       |
 
 **Filters:** 
 
@@ -279,7 +279,6 @@ full record. Lower token cost than `list_headings`.
 def get_heading(
     file: str,
     id: str,
-    line_hint: int | None = None,
     notes_limit: int | None = 300,
     body_limit: int | None = 300,
 ) -> dict | None
@@ -287,10 +286,6 @@ def get_heading(
 
 **Effect:** Returns the full metadata record for the heading with the
 given CUSTOM_ID, or `None` if not found. Does not modify the file.
-
-**Behavior:** If `line_hint` is provided, checks that line first and
-verifies the CUSTOM_ID matches. Falls back to a full file scan if the
-hint is wrong (heading has moved).
 
 **`notes_limit`** and **`body_limit`** control how much text is returned.
 Both use the same line-complete convention:
@@ -311,9 +306,9 @@ return value, plus:
 
 | Key     | Type | Description                                                            |
 |---------|------|------------------------------------------------------------------------|
-| `notes` | str  | Raw note lines joined with `"\n"`. Subject to `notes_limit`.           |
-| `body`  | str  | Raw Body text lines joined with `"\n"` from `body_line` to `end_line`. |
-|         |      | Subject to `body_limit`. May be empty.                                 |
+| `notes` | str  | Raw note lines joined with `"\n"`. Subject to `notes_limit`.              |
+| `body`  | str  | Raw body text lines joined with `"\n"` from `body_line0` to `end_line0`. |
+|         |      | Subject to `body_limit`. May be empty.                                    |
 
 **Error:**
 
@@ -327,7 +322,6 @@ return value, plus:
 def get_text(
     file: str,
     id: str,
-    line_hint: int | None = None,
     notes_limit: int | None = 300,
     body_limit: int | None = 300,
 ) -> dict | None
@@ -347,9 +341,9 @@ metadata is not needed at all.
 
 | Key     | Type | Description                                                            |
 |---------|------|------------------------------------------------------------------------|
-| `notes` | str  | Raw note lines joined with `"\n"`. Subject to `notes_limit`.           |
-| `body`  | str  | Raw Body text lines joined with `"\n"` from `body_line` to `end_line`. |
-|         |      | Subject to `body_limit`. May be empty.                                 |
+| `notes` | str  | Raw note lines joined with `"\n"`. Subject to `notes_limit`.              |
+| `body`  | str  | Raw body text lines joined with `"\n"` from `body_line0` to `end_line0`. |
+|         |      | Subject to `body_limit`. May be empty.                                    |
 
 Returns `None` if no heading with `id` exists in the file.
 
@@ -367,7 +361,7 @@ def update_heading(
     file: str,
     id: str,
     changes: dict,
-    line_hint: int | None = None,
+    author: str = "",
 ) -> dict
 ```
 
@@ -390,9 +384,9 @@ heading record (same structure as `get_heading` return value, without
 |                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
 | `tags_remove`       | list[str]     | Tags to remove. [""] is a ValueError                                  |
 |                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
-| `planning`          | str \| None   | Replace the entire planning line with this raw string. "" removes it. |
-|                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
-|                     |               | See note on auto-CLOSED below.                                        |
+| `planning`          | str \| None   | Replace the SCHEDULED/DEADLINE components of the planning line.       |
+|                     |               | May not contain `CLOSED:` — that is managed automatically.            |
+|                     |               | "" removes SCHEDULED/DEADLINE. `None` leaves it as-is.                |
 | `properties_set`    | dict[str,str] | Properties to add or update in PROPERTIES drawer.                     |
 |                     |               | `None` leaves it as-is. Key absent leaves it as-is.                   |
 | `properties_remove` | list[str]     | Property keys to remove from PROPERTIES drawer. [""] is a ValueError  |
@@ -417,26 +411,23 @@ from all of them, whether or not they already have those tags.
 
 **Automatic CLOSED behavior:**
 
+`CLOSED:` is managed entirely by the module. Callers may not include
+`CLOSED:` in `changes["planning"]` (raises `ValueError`).
+
 When `todo` is set to a done-state keyword (one appearing after `|` in
 the file's `#+TODO:` declaration, defaulting to `DONE`):
 
-- If the current planning line already contains `CLOSED:`, it is left
-  unchanged.
-- If it does not already exist, the planning line is set to
-  `CLOSED: [current-datetime]`.
-- If a prior planning line existed with a different format (SCHEDULED or
-  DEADLINE), `CLOSED: [current-datetime]` is appended, separated by a
-  space.
+- If the planning line already contains `CLOSED:`, it is left unchanged.
+- Otherwise, `CLOSED: [current-datetime]` is appended to the planning
+  line, separated by a space from any existing SCHEDULED/DEADLINE
+  components.
 
-When `todo` is changed away from a done-state keyword and the planning
-line is `CLOSED: [...]`, the `CLOSED: [current-datetime]` planning entry
-is removed from the space-separated list of planning entries. If
-`planning` is also provided in `changes`, it takes precedence over the
-auto-remove behavior.
+When `todo` is changed away from a done-state keyword:
 
-If both `todo` (→ done) and `planning` are in `changes`, the module
-writes the caller-supplied `planning` string and then ensures `CLOSED:`
-is present in it, appending it if missing.
+- The `CLOSED: [...]` component is removed from the planning line.
+- Any remaining SCHEDULED/DEADLINE components are preserved.
+- If `planning` is also in `changes`, the caller's value replaces the
+  SCHEDULED/DEADLINE components, and CLOSED is still removed.
 
 **`note` behavior:** Inserts a log note in org-mode format (with current
 \[date-time\] and user name) immediately after the heading's PROPERTIES
@@ -824,13 +815,14 @@ module.
   subject to `notes_limit` and `body_limit` respectively. Lines are
   never truncated mid-line; the result may exceed the limit by up to one
   average line length. This is the same convention for both fields.
-- `line` is 1-based (human-readable hint only; pass back as
-  `line_hint`). `body_line` and `end_line` are 0-based Python slice
-  indices. `body_line` is the first line of the body, after the
-  (required) PROPERTIES drawer, optional notes block, and optional
-  timestamp line. `end_line` is the index of the next heading, or
-  `len(lines)` if none exists. The body slice is simply
-  `lines[body_line:end_line]`.
+- `head_line0`, `body_line0`, and `end_line0` are all 0-based indices.
+  `head_line0` is the index of the heading line. `body_line0` is the
+  first line of the body, after the (required) PROPERTIES drawer,
+  optional notes block, and optional timestamp line. `end_line0` is
+  the index of the next heading, or `len(lines)` if none exists. To
+  read just the body with the `Read` tool: `offset=body_line0,
+  limit=end_line0-body_line0`. The Python body slice is
+  `lines[body_line0:end_line0]`.
 
 ## 10. Usage Example (Claude Cowork context)
 
@@ -869,7 +861,7 @@ org.add_heading("hoa/issues.org",
 2. **Multi-file operations:** All functions operate on a single file.
    Cross-file search is out of scope.
 
-3. **`end_line` scope:** `end_line` is the next heading at any level
+3. **`end_line0` scope:** `end_line0` is the next heading at any level
    (section boundary). Callers use the `level` field to reason about
    parent/child relationships. *(Resolved.)*
 

@@ -106,3 +106,4 @@ oriented without re-reading everything.
 | 2026-04-21 | Second session — three review passes on `design/requirements.md`; all issues resolved. See [status.md](status.md). |
 | 2026-04-22 | Third session — wrote `design/design.md`; resolved all open design questions. See [status.md](status.md). |
 | 2026-04-23 | Fourth session — added `list_titles`, `get_text`; line-complete truncation for notes/body; dropped `list_ids`. See [status.md](status.md). |
+| 2026-04-23 | Fifth session — design review: CLOSED managed automatically, line numbers all 0-based, dropped line_hint, field renames, property order. See [status.md](status.md). |
