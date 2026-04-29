@@ -1118,6 +1118,8 @@ def add_heading(
             body += '\n'
         new_lines.extend(body.splitlines(keepends=True))
 
+    new_lines.append("\n")  # add blank line before next heading
+
     if parent_block is None:
         insert_at = len(lines)
     else:
