@@ -691,7 +691,7 @@ def list_headings(
     todo_filter: list[str] | None = None,
     tag_filter: list[str] | None = None,
     priority_filter: str | None = None,
-    id_generator: callable | None = None,
+    id_generator=None,
 ) -> list[dict]:
     """Return heading records from an org file, assigning missing CUSTOM_IDs.
 
@@ -765,7 +765,7 @@ def list_titles(
     todo_filter: list[str] | None = None,
     tag_filter: list[str] | None = None,
     priority_filter: str | None = None,
-    id_generator: callable | None = None,
+    id_generator=None,
 ) -> list[dict]:
     """Return id+title pairs for matching headings.
 
@@ -1029,7 +1029,7 @@ def add_heading(
     title: str,
     data: dict | None = None,
     parent_id: str | None = None,
-    id_generator: callable | None = None,
+    id_generator=None,
 ) -> dict:
     """Insert a new heading and return its metadata record.
 

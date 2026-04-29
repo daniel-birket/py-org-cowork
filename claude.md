@@ -108,3 +108,5 @@ oriented without re-reading everything.
 | 2026-04-23 | Fourth session — added `list_titles`, `get_text`; line-complete truncation for notes/body; dropped `list_ids`. See [status.md](status.md). |
 | 2026-04-23 | Fifth session — design review: CLOSED managed automatically, line numbers all 0-based, dropped line_hint, field renames, property order. See [status.md](status.md). |
 | 2026-04-27 | Sixth session — created org.py (full implementation), tests/test_org.py, docs/org-skill.md, pyproject.toml, updated README.md. Tests not yet run (Bash output suppressed). See [status.md](status.md). |
+| 2026-04-29 | Bug fix + settings — patched `callable | None` in 3 signatures; fixed `.claude/settings.local.json` for Bash access. See [status.md](status.md). |
+| 2026-04-29 | Bash debug — fixed `exit`→`return` in `~/.bash_profile` guard; confirmed 62 tests pass; committed and pushed. See [status.md](status.md). |

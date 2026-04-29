@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git add *)",
+      "Bash(git commit -m *)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git status)",
+      "Bash(git show*)",
+      "Bash(python -m pytest*)",
+      "Bash(python3 -c *)",
+      "Bash(python3 *)",
+      "Bash(pytest *)",
+      "Bash(echo *)",
+      "Bash(command -v *)",
+      "Bash(wc *)",
+      "Bash(ls *)",
+      "Read(//usr/bin/**)",
+      "Read(//usr/local/bin/**)",
+      "Read(//opt/homebrew/**)"
+    ]
+  }
+}
